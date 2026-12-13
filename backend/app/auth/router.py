@@ -1,5 +1,6 @@
 """Kayıt, giriş, çıkış ve /me (K1 · Hafta 1 · görev 1.4)."""
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
@@ -28,10 +29,12 @@ def _normalize(email: str) -> str:
 async def register(body: Credentials, session: SessionDep) -> UserOut:
     settings = get_settings()
     email = _normalize(body.email)
+    # Argon2id CPU-yoğun; event loop ve transaction'ı bloklamamak için thread'de hesaplanır.
+    password_hash = await asyncio.to_thread(hash_password, body.password)
     try:
         # Kullanıcı + hesap + başlangıç bakiyesi TEK transaction: ya hepsi ya hiçbiri.
         async with session.begin():
-            user = User(email=email, password_hash=hash_password(body.password))
+            user = User(email=email, password_hash=password_hash)
             session.add(user)
             await session.flush()
             account = Account(user_id=user.id, cash=settings.starting_cash)
@@ -52,7 +55,8 @@ async def login(body: LoginRequest, session: SessionDep, response: Response) -> 
     user = (
         await session.execute(select(User).where(User.email == _normalize(body.email)))
     ).scalar_one_or_none()
-    if not verify_password(user.password_hash if user else None, body.password):
+    password_hash = user.password_hash if user else None
+    if not await asyncio.to_thread(verify_password, password_hash, body.password):
         raise AppError(401, "INVALID_CREDENTIALS", "E-posta veya şifre hatalı.")
     response.set_cookie(
         COOKIE_NAME,
