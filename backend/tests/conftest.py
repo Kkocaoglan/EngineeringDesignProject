@@ -15,7 +15,7 @@ from app.market.replay import ReplayProvider
 from app.ratelimit import login_limiter, order_limiter
 from tests.fakes import FakeQuoteSource
 
-TABLES = "cash_entries, trades, orders, positions, assets, accounts, users"
+TABLES = "portfolio_snapshots, cash_entries, trades, orders, positions, assets, accounts, users"
 
 
 @pytest.fixture(autouse=True)
