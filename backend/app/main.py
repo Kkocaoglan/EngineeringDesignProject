@@ -16,6 +16,7 @@ from app.market.exchange_info import sync_assets
 from app.market.router import router as market_router
 from app.orders.router import router as orders_router
 from app.portfolio.router import router as portfolio_router
+from app.portfolio.snapshots import run_snapshot_loop
 from app.stream.router import router as stream_router
 
 settings = get_settings()
@@ -53,10 +54,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         provider = get_random_walk_provider()
         provider.load_snapshot()
         market_task = asyncio.create_task(provider.run_forever())
+    snapshot_task = asyncio.create_task(run_snapshot_loop())
     try:
         yield
     finally:
-        for task in (market_task, kline_task):
+        for task in (market_task, kline_task, snapshot_task):
             if task is not None:
                 task.cancel()
                 with suppress(asyncio.CancelledError):

@@ -70,7 +70,9 @@ Fiyat kaynağı (K1 ↔ K3): backend/app/orders/quotes.py
 GET /portfolio
 → {"cash":"...","equity":"...","realized_pnl":"...","unrealized_pnl":"...","valued_at":"...",
    "positions":[{"symbol":"BTCUSDT","quantity":"...","avg_cost":"...","market_value":"...","unrealized_pnl":"..."}]}
-GET /portfolio/history?range=1d → [{"taken_at":"...","equity":"..."}]
+GET /portfolio/history?range=1d   (range: 1h|1d|7d|30d; taken_at artan sırada)
+→ 200 [{"taken_at":"...","equity":"..."}]
+→ 401 NOT_AUTHENTICATED · 422 geçersiz range
 
 ## Canlı yayın (K3)
 GET /stream (SSE)

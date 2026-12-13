@@ -267,6 +267,24 @@
         "title": "OrderOut",
         "type": "object"
       },
+      "PortfolioHistoryPoint": {
+        "properties": {
+          "equity": {
+            "title": "Equity",
+            "type": "string"
+          },
+          "taken_at": {
+            "title": "Taken At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "taken_at",
+          "equity"
+        ],
+        "title": "PortfolioHistoryPoint",
+        "type": "object"
+      },
       "PortfolioOut": {
         "properties": {
           "cash": {
@@ -906,6 +924,76 @@
           }
         },
         "summary": "Get Portfolio",
+        "tags": [
+          "portfolio"
+        ]
+      }
+    },
+    "/portfolio/history": {
+      "get": {
+        "description": "Giriş yapmış kullanıcının seçilen aralıktaki portföy değeri geçmişini döner.",
+        "operationId": "portfolio_history_portfolio_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "1d",
+              "enum": [
+                "1h",
+                "1d",
+                "7d",
+                "30d"
+              ],
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PortfolioHistoryPoint"
+                  },
+                  "title": "Response Portfolio History Portfolio History Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portfolio History",
         "tags": [
           "portfolio"
         ]
