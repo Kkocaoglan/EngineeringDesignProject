@@ -31,6 +31,66 @@ select {
   font-family: inherit;
 }
 
+/* ---------- Üst Çubuk (Navbar) ---------- */
+.navbar-inner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 24px;
+  color: #f8fafc;
+  max-width: 1240px;
+  margin: 0 auto;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.navbar-group {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.navbar-links {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.navbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.navbar-user-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #0f172a;
+  border: 1px solid #24324a;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.navbar-user-email {
+  color: #94a3b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
 /* ---------- Giriş & Kayıt ---------- */
 .login-page {
   min-height: calc(100vh - 90px);
@@ -218,14 +278,17 @@ select {
 
 @media (max-width: 960px) {
   .market-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 /* ---------- Tablolar ---------- */
 .market-table-wrapper {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
   background: var(--bg-card);
@@ -333,6 +396,8 @@ select {
 
 /* ---------- Emir Formu (Borsa Al/Sat Kartı) ---------- */
 .order-form {
+  min-width: 0;
+  max-width: 100%;
   padding: 22px;
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
@@ -577,7 +642,10 @@ select {
 .landing-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
   padding: 6px 16px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.8);
@@ -586,6 +654,7 @@ select {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
+  text-align: center;
   margin-bottom: 28px;
 }
 
@@ -599,7 +668,7 @@ select {
 
 .landing-title {
   margin: 0 0 22px;
-  font-size: clamp(36px, 5.5vw, 62px);
+  font-size: clamp(28px, 5.5vw, 62px);
   font-weight: 800;
   line-height: 1.08;
   letter-spacing: -0.035em;
@@ -708,4 +777,73 @@ select {
 .landing-stat-label {
   font-size: 13px;
   color: #94a3b8;
+}
+
+/* ---------- Mobil (375 px ve dar ekranlar) ---------- */
+@media (max-width: 640px) {
+  .navbar-inner {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .navbar-group {
+    gap: 10px;
+  }
+
+  .navbar-actions {
+    gap: 8px;
+  }
+
+  .navbar-user-pill {
+    padding: 5px 10px;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+
+  .navbar-user-email {
+    max-width: 150px;
+  }
+
+  .market-page {
+    padding: 20px 14px 40px;
+  }
+
+  .market-heading h1 {
+    font-size: 22px;
+  }
+
+  .market-notice {
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+
+  .order-form {
+    padding: 16px;
+  }
+
+  .login-page {
+    padding: 20px 14px;
+  }
+
+  .login-card {
+    padding: 24px 18px;
+  }
+
+  .landing-page {
+    padding: 32px 16px 48px;
+  }
+
+  .landing-badge {
+    font-size: 11px;
+    padding: 6px 12px;
+  }
+
+  .landing-subtitle {
+    font-size: 15.5px;
+  }
+
+  .select-input {
+    margin-left: 0;
+    max-width: 100%;
+  }
 }

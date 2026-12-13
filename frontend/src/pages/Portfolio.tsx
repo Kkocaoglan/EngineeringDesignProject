@@ -149,16 +149,17 @@ const cardStyle: CSSProperties = {
   background: "#131c2e",
   color: "#f1f5f9",
   boxShadow: "0 8px 24px -10px rgba(0, 0, 0, 0.4)",
+  minWidth: 0,
 };
 const gridStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
   gap: 12,
   marginBottom: 16,
 };
 const chartGridStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))",
   gap: 12,
   marginBottom: 16,
 };
@@ -532,9 +533,9 @@ export default function Portfolio() {
                   ))}
                 </g>
               </svg>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13, minWidth: 0, maxWidth: "100%" }}>
                 {pieSlices.map((s) => (
-                  <div key={s.name} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div key={s.name} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <span
                       style={{
                         width: 12,
@@ -569,7 +570,7 @@ export default function Portfolio() {
 
       {/* Mum grafiği */}
       <div style={cardStyle}>
-        <h3 style={{ marginTop: 0, display: "flex", alignItems: "center", gap: 10 }}>
+        <h3 style={{ marginTop: 0, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span>{en ? "Candlestick Chart" : "Mum grafiği"}</span>{" "}
           <select className="select-input" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
             {symbols.map((s) => (
