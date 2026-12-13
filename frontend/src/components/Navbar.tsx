@@ -87,20 +87,8 @@ export const Navbar: FC = () => {
           : "Sanal bakiye — Gerçek para ve varlık yoktur — Yatırım tavsiyesi değildir. Veri kaynağı: Binance."}
       </div>
 
-      <nav
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          padding: "12px 24px",
-          color: "#f8fafc",
-          maxWidth: "1240px",
-          margin: "0 auto",
-          flexWrap: "wrap",
-          gap: "12px",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "28px" }}>
+      <nav className="navbar-inner">
+        <div className="navbar-group">
           <Link
             to={user ? "/market" : "/"}
             style={{
@@ -131,7 +119,7 @@ export const Navbar: FC = () => {
           </Link>
 
           {user && (
-            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+            <div className="navbar-links">
               <Link to="/market" style={navLinkStyle("/market")}>
                 {en ? "Markets" : "Piyasa"}
               </Link>
@@ -145,7 +133,7 @@ export const Navbar: FC = () => {
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+        <div className="navbar-actions">
           {/* Dil Seçici (TR | EN) */}
           <div
             style={{
@@ -193,19 +181,10 @@ export const Navbar: FC = () => {
 
           {user ? (
             <>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "10px",
-                  background: "#0f172a",
-                  border: "1px solid #24324a",
-                  padding: "6px 12px",
-                  borderRadius: "8px",
-                  fontSize: "13.5px",
-                }}
-              >
-                <span style={{ color: "#94a3b8" }}>{user.email}</span>
+              <div className="navbar-user-pill">
+                <span className="navbar-user-email" title={user.email}>
+                  {user.email}
+                </span>
                 <span style={{ color: "#334155" }}>|</span>
                 <strong style={{ color: "#38bdf8", fontVariantNumeric: "tabular-nums" }}>
                   {formatCash(user.cash)} USDT
@@ -228,7 +207,7 @@ export const Navbar: FC = () => {
               </button>
             </>
           ) : (
-            <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
               <Link
                 to="/login"
                 style={{

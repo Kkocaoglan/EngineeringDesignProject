@@ -522,4 +522,85 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(page.getByRole("cell", { name: "BTC/USDT" }).first()).toBeVisible();
     await expect(page.getByRole("cell", { name: "Alış" }).first()).toBeVisible();
   });
+
+  test("Akış 7: 375 px mobil genişlikte hiçbir sayfada yatay taşma olmaması (TH6)", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const state = createInitialState();
+    state.positions = [
+      {
+        symbol: "BTCUSDT",
+        quantity: "0.01",
+        avg_cost: "100010.00000000",
+        market_value: "1000.00000000",
+        unrealized_pnl: "-1.10010000",
+      },
+    ];
+    state.trades = [
+      {
+        id: "t-1",
+        order_id: "o-1",
+        symbol: "BTCUSDT",
+        side: "BUY",
+        quantity: "0.01",
+        price: "100010.00000000",
+        notional: "1000.10000000",
+        fee: "1.00010000",
+        created_at: "2026-10-23T12:01:00.000Z",
+      },
+    ];
+    await setupMockApi(page, state);
+
+    const assertNoOverflow = async (path: string, expectedHeading: RegExp) => {
+      await page.goto(path, { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("heading", { name: expectedHeading }).first()).toBeVisible();
+      const metrics = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(metrics.scrollWidth, `${path} sayfasında 375 px yatay taşma var`).toBeLessThanOrEqual(
+        metrics.innerWidth
+      );
+    };
+
+    // Giriş öncesi sayfalar
+    await assertNoOverflow("/", /Önce stratejini kur/i);
+    await assertNoOverflow("/login", /Sanal Portföy/i);
+    await assertNoOverflow("/register", /Hesap Oluştur/i);
+
+    // Giriş sonrası sayfalar
+    state.loggedIn = true;
+    await assertNoOverflow("/market", /Piyasa/i);
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+    const marketAfterData = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(marketAfterData.scrollWidth, "/market veri sonrası 375 px yatay taşma var").toBeLessThanOrEqual(
+      marketAfterData.innerWidth
+    );
+
+    await assertNoOverflow("/portfolio", /Portföy/i);
+    await expect(page.getByRole("cell", { name: "BTC/USDT", exact: true })).toBeVisible();
+    const portfolioAfterData = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(
+      portfolioAfterData.scrollWidth,
+      "/portfolio veri sonrası 375 px yatay taşma var"
+    ).toBeLessThanOrEqual(portfolioAfterData.innerWidth);
+
+    await assertNoOverflow("/history", /Geçmiş/i);
+    await expect(page.getByRole("cell", { name: "Alış" })).toBeVisible();
+    const historyAfterData = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(
+      historyAfterData.scrollWidth,
+      "/history veri sonrası 375 px yatay taşma var"
+    ).toBeLessThanOrEqual(historyAfterData.innerWidth);
+  });
 });

@@ -163,7 +163,7 @@ export default function TradeHistory() {
         </table>
       </div>
 
-      <div style={{ marginTop: 16, display: "flex", gap: 10, alignItems: "center" }}>
+      <div style={{ marginTop: 16, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
         {nextCursor && (
           <button
             type="button"
