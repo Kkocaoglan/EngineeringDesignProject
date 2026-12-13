@@ -164,3 +164,22 @@ class Position(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class PortfolioSnapshot(Base):
+    """Dakikada bir portföy değeri (equity) kaydı; grafik geçmişi buradan okunur.
+    Yazma K3'ün zamanlayıcısında yapılır. Fiyat bayatsa kayıt atlanır, değer uydurulmaz.
+    Geçmiş satırlar ileride saklama süresi için silinebilir (trigger yok)."""
+
+    __tablename__ = "portfolio_snapshots"
+    __table_args__ = (
+        CheckConstraint("equity >= 0", name="ck_portfolio_snapshots_equity_nonneg"),
+        Index("ix_portfolio_snapshots_account_taken", "account_id", "taken_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"))
+    equity: Mapped[Decimal] = mapped_column(MONEY)
+    taken_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
