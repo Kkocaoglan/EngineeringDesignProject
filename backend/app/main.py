@@ -11,6 +11,7 @@ from app.auth.router import router as auth_router
 from app.config import get_settings
 from app.errors import AppError, app_error_handler
 from app.market.binance import get_binance_provider
+from app.market.candles import get_kline_stream, sync_candles
 from app.market.exchange_info import sync_assets
 from app.market.router import router as market_router
 from app.orders.router import router as orders_router
@@ -34,9 +35,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     Binance'e ulaşılamazsa sync_assets hata vermez, tablodaki son değerlerle devam edilir."""
     await sync_assets()
     market_task = None
+    kline_task = None
     if settings.market_source == "live":
+        await sync_candles()
         provider = get_binance_provider()
         market_task = asyncio.create_task(provider.run_forever())
+        kline_task = asyncio.create_task(get_kline_stream().run_forever())
     elif settings.market_source == "replay":
         from app.market.replay import get_replay_provider
 
@@ -52,10 +56,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        if market_task is not None:
-            market_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await market_task
+        for task in (market_task, kline_task):
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
 
 
 app = FastAPI(title="Sanal Portföy API", version="0.1.0", lifespan=lifespan)

@@ -1,6 +1,39 @@
 {
   "components": {
     "schemas": {
+      "CandleItem": {
+        "properties": {
+          "close": {
+            "title": "Close",
+            "type": "string"
+          },
+          "high": {
+            "title": "High",
+            "type": "string"
+          },
+          "low": {
+            "title": "Low",
+            "type": "string"
+          },
+          "open": {
+            "title": "Open",
+            "type": "string"
+          },
+          "open_time": {
+            "title": "Open Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "open_time",
+          "open",
+          "high",
+          "low",
+          "close"
+        ],
+        "title": "CandleItem",
+        "type": "object"
+      },
       "Credentials": {
         "properties": {
           "email": {
@@ -640,6 +673,65 @@
           }
         },
         "summary": "Get Markets",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/markets/{symbol}/candles": {
+      "get": {
+        "description": "Sembolün son 1m mumlarını open_time artan sırada döner.",
+        "operationId": "get_market_candles_markets__symbol__candles_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 300,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CandleItem"
+                  },
+                  "title": "Response Get Market Candles Markets  Symbol  Candles Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Market Candles",
         "tags": [
           "market"
         ]

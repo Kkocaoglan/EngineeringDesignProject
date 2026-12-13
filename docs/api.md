@@ -26,8 +26,9 @@ GET  /me                               → 200 {id, email, cash} · 401 NOT_AUTH
 GET /markets
 → [{"symbol":"BTCUSDT","bid":"100000.00","ask":"100010.00","spread":"10.00",
     "received_at":"...","tradeable":true}]
-GET /markets/{symbol}/candles?limit=300
-→ [{"open_time":"...","open":"...","high":"...","low":"...","close":"..."}]
+GET /markets/{symbol}/candles?limit=300   (1m mumlar, open_time artan sırada; limit 1–500)
+→ 200 [{"open_time":"...","open":"...","high":"...","low":"...","close":"..."}]
+→ 404 SYMBOL_NOT_FOUND · 422 geçersiz limit
 
 ## Emir (K1)
 POST /orders

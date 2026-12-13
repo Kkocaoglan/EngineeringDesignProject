@@ -10,3 +10,11 @@ class MarketItem(BaseModel):
     spread: str | None = None
     received_at: str | None = None
     tradeable: bool
+
+
+class CandleItem(BaseModel):
+    open_time: str
+    open: str
+    high: str
+    low: str
+    close: str
