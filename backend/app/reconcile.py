@@ -1,8 +1,12 @@
 """Mutabakat (K1 · Hafta 3 · görev 1.12).
 
-Her hesap için iki değişmezi denetler:
+Her hesap için beş değişmezi denetler:
   1. accounts.cash == SUM(cash_entries.amount)            (bakiye = nakit defterinin toplamı)
   2. positions.quantity == SUM(alım miktarı) − SUM(satım)  (pozisyon = işlemlerin toplamı)
+  3. positions.cost_basis == Σ_BUY(notional+fee) − Σ_SELL(notional−fee) + Σ realized_pnl
+  4. positions.quantity == 0 ise positions.cost_basis == 0
+  5. Her işlem için trade_id ile bağlı tam bir nakit kaydı (kind = side, tutar uyumlu);
+     INITIAL kaydında trade_id NULL, BUY/SELL kaydında dolu olmalı.
 Tutarsızlık varsa listeler ve 1 koduyla çıkar; yoksa "0 tutarsızlık" yazar ve 0 ile çıkar.
 
 Kullanım:  cd backend && python -m app.reconcile
@@ -25,15 +29,36 @@ from app.money import fmt
 @dataclass(frozen=True)
 class Inconsistency:
     account_id: uuid.UUID
-    kind: str  # "cash" | "position"
+    kind: str  # "cash" | "position" | "cost" | "cost_zero" | "cash_entry"
     symbol: str | None
     expected: Decimal  # defterden / işlemlerden hesaplanan
     actual: Decimal  # tabloda yazan
+    detail: str | None = None  # nakit-işlem eşleşmesinde işlem id / sebep
 
     def __str__(self) -> str:
-        what = "nakit" if self.kind == "cash" else f"pozisyon {self.symbol}"
-        return (f"hesap {self.account_id} · {what}: tabloda {fmt(self.actual)}, "
-                f"hesaplanan {fmt(self.expected)} (fark {fmt(self.actual - self.expected)})")
+        if self.kind in ("cash", "position", "cost"):
+            labels = {
+                "cash": "nakit",
+                "position": f"pozisyon {self.symbol}",
+                "cost": f"maliyet {self.symbol}",
+            }
+            return (
+                f"hesap {self.account_id} · {labels[self.kind]}: "
+                f"tabloda {fmt(self.actual)}, hesaplanan {fmt(self.expected)} "
+                f"(fark {fmt(self.actual - self.expected)})"
+            )
+        if self.kind == "cost_zero":
+            return (
+                f"hesap {self.account_id} · sıfır miktar maliyet {self.symbol}: "
+                f"miktar 0 ama tabloda {fmt(self.actual)}, beklenen {fmt(self.expected)}"
+            )
+        sym = f" {self.symbol}" if self.symbol else ""
+        extra = f" ({self.detail})" if self.detail else ""
+        return (
+            f"hesap {self.account_id} · nakit-işlem{sym}{extra}: "
+            f"tabloda {fmt(self.actual)}, beklenen {fmt(self.expected)} "
+            f"(fark {fmt(self.actual - self.expected)})"
+        )
 
 
 _CASH_SQL = text("""
@@ -62,12 +87,103 @@ _POSITION_SQL = text("""
     WHERE COALESCE(p.quantity, 0) <> COALESCE(t.qty, 0)
 """)
 
+# Maliyet eşitliği: cost_basis == Σ_BUY(notional+fee) − Σ_SELL(notional−fee) + Σ realized_pnl.
+# Pozisyon satırı tamamen kayıpsa ve net miktar != 0 ise _POSITION_SQL bunu zaten raporlar;
+# aynı kayıp satır için mükerrer maliyet tutarsızlığı üretilmez.
+_COST_SQL = text("""
+    WITH traded AS (
+        SELECT account_id, symbol,
+               SUM(CASE WHEN side = 'BUY' THEN quantity ELSE -quantity END) AS qty,
+               SUM(CASE WHEN side = 'BUY' THEN notional + fee ELSE -(notional - fee) END
+                   + realized_pnl) AS cost
+        FROM trades
+        GROUP BY account_id, symbol
+    )
+    SELECT COALESCE(p.account_id, t.account_id) AS account_id,
+           COALESCE(p.symbol, t.symbol) AS symbol,
+           COALESCE(t.cost, 0) AS expected,
+           COALESCE(p.cost_basis, 0) AS actual
+    FROM positions p
+    FULL OUTER JOIN traded t ON t.account_id = p.account_id AND t.symbol = p.symbol
+    WHERE COALESCE(p.cost_basis, 0) <> COALESCE(t.cost, 0)
+      AND (p.account_id IS NOT NULL OR COALESCE(t.qty, 0) = 0)
+""")
+
+_COST_ZERO_SQL = text("""
+    SELECT account_id, symbol, cost_basis
+    FROM positions
+    WHERE quantity = 0 AND cost_basis <> 0
+""")
+
+# Her işlem için tam bir nakit kaydı, uyumlu tür/hesap ve tutar beklenir.
+# FK gereği trade_id dolu bir INITIAL kaydı mutlaka bir işleme bağlanır ve bad_meta ile yakalanır.
+_TRADE_CASH_ENTRY_SQL = text("""
+    SELECT t.account_id,
+           t.symbol,
+           t.id AS trade_id,
+           CASE WHEN t.side = 'BUY' THEN -(t.notional + t.fee)
+                ELSE t.notional - t.fee END AS expected,
+           COALESCE(SUM(ce.amount), 0) AS actual,
+           COUNT(ce.id) AS entry_count,
+           COALESCE(BOOL_OR(ce.kind <> t.side OR ce.account_id <> t.account_id), FALSE) AS bad_meta
+    FROM trades t
+    LEFT JOIN cash_entries ce ON ce.trade_id = t.id
+    GROUP BY t.id, t.account_id, t.symbol, t.side, t.notional, t.fee
+    HAVING COUNT(ce.id) <> 1
+        OR COALESCE(SUM(ce.amount), 0) <> CASE WHEN t.side = 'BUY'
+                                               THEN -(t.notional + t.fee)
+                                               ELSE t.notional - t.fee END
+        OR COALESCE(BOOL_OR(ce.kind <> t.side OR ce.account_id <> t.account_id), FALSE)
+""")
+
+# trade_id NULL olan tek geçerli nakit türü INITIAL'dır; işlemsiz BUY/SELL kayıtları yakalanır.
+_ORPHAN_CASH_ENTRY_SQL = text("""
+    SELECT id, account_id, kind, amount
+    FROM cash_entries
+    WHERE trade_id IS NULL AND kind <> 'INITIAL'
+""")
+
+
+def _cash_entry_detail(trade_id: uuid.UUID, entry_count: int, bad_meta: bool) -> str:
+    parts = [f"işlem {trade_id}"]
+    if entry_count != 1:
+        parts.append(f"{entry_count} kayıt")
+    if bad_meta:
+        parts.append("tür/hesap uyumsuz")
+    return ", ".join(parts)
+
 
 async def reconcile(conn: AsyncConnection) -> list[Inconsistency]:
     issues = [Inconsistency(r.id, "cash", None, r.ledger, r.cash)
               for r in await conn.execute(_CASH_SQL)]
     issues += [Inconsistency(r.account_id, "position", r.symbol, r.expected, r.actual)
                for r in await conn.execute(_POSITION_SQL)]
+    issues += [Inconsistency(r.account_id, "cost", r.symbol, r.expected, r.actual)
+               for r in await conn.execute(_COST_SQL)]
+    issues += [Inconsistency(r.account_id, "cost_zero", r.symbol, Decimal("0"), r.cost_basis)
+               for r in await conn.execute(_COST_ZERO_SQL)]
+    issues += [
+        Inconsistency(
+            r.account_id,
+            "cash_entry",
+            r.symbol,
+            r.expected,
+            r.actual,
+            _cash_entry_detail(r.trade_id, r.entry_count, r.bad_meta),
+        )
+        for r in await conn.execute(_TRADE_CASH_ENTRY_SQL)
+    ]
+    issues += [
+        Inconsistency(
+            r.account_id,
+            "cash_entry",
+            None,
+            Decimal("0"),
+            r.amount,
+            f"işlemsiz {r.kind} kaydı {r.id}",
+        )
+        for r in await conn.execute(_ORPHAN_CASH_ENTRY_SQL)
+    ]
     return issues
 
 
