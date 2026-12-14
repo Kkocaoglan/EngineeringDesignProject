@@ -2,7 +2,11 @@
 
 import json
 
-from app.config import get_settings
+import pytest
+from pydantic import ValidationError
+
+from app.config import Settings, get_settings
+from app.main import app
 from app.middleware import BodySizeLimitMiddleware
 
 
@@ -135,3 +139,107 @@ async def test_non_http_scopes_pass_through():
     await middleware({"type": "lifespan"}, noop, noop)
     await middleware({"type": "websocket"}, noop, noop)
     assert seen == ["lifespan", "websocket"]
+
+
+@pytest.mark.parametrize("bad_limit", [0, -1, -100])
+def test_settings_rejects_non_positive_max_body_bytes(bad_limit):
+    with pytest.raises(ValidationError) as exc:
+        Settings(
+            _env_file=None,
+            database_url="postgresql+asyncpg://u:p@localhost/db",
+            secret_key="ci-test-secret-key-en-az-32-karakter-uzun",
+            max_body_bytes=bad_limit,
+        )
+    assert exc.value.errors()[0]["loc"] == ("max_body_bytes",)
+
+
+def test_settings_accepts_positive_max_body_bytes():
+    s = Settings(
+        _env_file=None,
+        database_url="postgresql+asyncpg://u:p@localhost/db",
+        secret_key="ci-test-secret-key-en-az-32-karakter-uzun",
+        max_body_bytes=1,
+    )
+    assert s.max_body_bytes == 1
+
+
+def test_openapi_422_uses_error_body_schema():
+    schema = app.openapi()
+    schemas = schema["components"]["schemas"]
+    assert "HTTPValidationError" not in schemas
+    assert "ValidationError" not in schemas
+    assert "HTTPValidationError" not in json.dumps(schema)
+
+    error_obj = schemas["ErrorBody"]["properties"]["error"]
+    assert error_obj["properties"]["code"]["type"] == "string"
+    assert error_obj["properties"]["message"]["type"] == "string"
+    assert set(error_obj["required"]) == {"code", "message"}
+
+    orders_422 = schema["paths"]["/orders"]["post"]["responses"]["422"]
+    assert orders_422["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ErrorBody"
+    }
+
+
+async def test_head_request_413_sends_empty_body():
+    called = False
+
+    async def inner_app(scope, receive, send):
+        nonlocal called
+        called = True
+
+    async def fail_receive():
+        raise AssertionError("Content-Length sınırı aştığında gövde okunmamalı")
+
+    sent = []
+
+    async def capture_send(message):
+        sent.append(message)
+
+    middleware = BodySizeLimitMiddleware(inner_app, max_body_bytes=100)
+    scope = {
+        "type": "http",
+        "method": "HEAD",
+        "path": "/auth/login",
+        "headers": [(b"content-length", b"101")],
+    }
+    await middleware(scope, fail_receive, capture_send)
+
+    assert not called
+    assert sent[0]["type"] == "http.response.start"
+    assert sent[0]["status"] == 413
+    assert sent[1]["type"] == "http.response.body"
+    assert sent[1]["body"] == b""
+    assert sent[1]["more_body"] is False
+
+
+async def test_head_chunked_413_sends_empty_body():
+    called = False
+
+    async def inner_app(scope, receive, send):
+        nonlocal called
+        called = True
+
+    async def big_receive():
+        return {"type": "http.request", "body": b"x" * 101, "more_body": False}
+
+    sent = []
+
+    async def capture_send(message):
+        sent.append(message)
+
+    middleware = BodySizeLimitMiddleware(inner_app, max_body_bytes=100)
+    scope = {
+        "type": "http",
+        "method": "HEAD",
+        "path": "/auth/login",
+        "headers": [(b"transfer-encoding", b"chunked")],
+    }
+    await middleware(scope, big_receive, capture_send)
+
+    assert not called
+    assert sent[0]["type"] == "http.response.start"
+    assert sent[0]["status"] == 413
+    assert sent[1]["type"] == "http.response.body"
+    assert sent[1]["body"] == b""
+    assert sent[1]["more_body"] is False

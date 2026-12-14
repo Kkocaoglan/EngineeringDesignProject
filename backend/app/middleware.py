@@ -12,7 +12,7 @@ _PAYLOAD_TOO_LARGE_BODY = json.dumps(
 _BODY_LESS_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
-async def _send_payload_too_large(send: Send) -> None:
+async def _send_payload_too_large(send: Send, *, head: bool = False) -> None:
     await send(
         {
             "type": "http.response.start",
@@ -26,7 +26,7 @@ async def _send_payload_too_large(send: Send) -> None:
     await send(
         {
             "type": "http.response.body",
-            "body": _PAYLOAD_TOO_LARGE_BODY,
+            "body": b"" if head else _PAYLOAD_TOO_LARGE_BODY,
             "more_body": False,
         }
     )
@@ -44,6 +44,8 @@ class BodySizeLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
+        method = scope.get("method", "").upper()
+        is_head = method == "HEAD"
         content_length: int | None = None
         has_transfer_encoding = False
         for name, value in scope.get("headers", ()):
@@ -54,7 +56,7 @@ class BodySizeLimitMiddleware:
                 except ValueError:
                     continue
                 if parsed > self.max_body_bytes:
-                    await _send_payload_too_large(send)
+                    await _send_payload_too_large(send, head=is_head)
                     return
                 if parsed >= 0:
                     content_length = parsed
@@ -62,7 +64,6 @@ class BodySizeLimitMiddleware:
                 has_transfer_encoding = True
 
         # Gövdesiz okuma istekleri (örn. GET /health, GET /stream SSE) doğrudan geçer.
-        method = scope.get("method", "").upper()
         if not has_transfer_encoding and (
             content_length == 0 or (content_length is None and method in _BODY_LESS_METHODS)
         ):
@@ -82,7 +83,7 @@ class BodySizeLimitMiddleware:
             if chunk:
                 total += len(chunk)
                 if total > self.max_body_bytes:
-                    await _send_payload_too_large(send)
+                    await _send_payload_too_large(send, head=is_head)
                     return
                 chunks.append(chunk)
             if not message.get("more_body", False):

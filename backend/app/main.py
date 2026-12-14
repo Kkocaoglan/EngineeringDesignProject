@@ -2,10 +2,12 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
 from app.auth.router import router as auth_router
@@ -109,3 +111,48 @@ app.include_router(stream_router)
 @app.get("/health", tags=["system"])
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+def _custom_openapi() -> dict[str, Any]:
+    """Varsayılan 422 HTTPValidationError şemasını proje hata biçimine (ErrorBody) çevirir."""
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        openapi_version=app.openapi_version,
+        routes=app.routes,
+    )
+    schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+    schemas["ErrorBody"] = {
+        "title": "ErrorBody",
+        "type": "object",
+        "properties": {
+            "error": {
+                "title": "Error",
+                "type": "object",
+                "properties": {
+                    "code": {"title": "Code", "type": "string"},
+                    "message": {"title": "Message", "type": "string"},
+                },
+                "required": ["code", "message"],
+            }
+        },
+        "required": ["error"],
+    }
+    schemas.pop("HTTPValidationError", None)
+    schemas.pop("ValidationError", None)
+    for path_item in schema.get("paths", {}).values():
+        for operation in path_item.values():
+            if not isinstance(operation, dict):
+                continue
+            resp_422 = operation.get("responses", {}).get("422")
+            if isinstance(resp_422, dict):
+                resp_422["content"] = {
+                    "application/json": {"schema": {"$ref": "#/components/schemas/ErrorBody"}}
+                }
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = _custom_openapi
