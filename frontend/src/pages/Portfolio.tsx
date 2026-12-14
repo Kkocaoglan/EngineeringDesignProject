@@ -2,19 +2,16 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import Decimal from "decimal.js";
 import { createChart, ColorType } from "lightweight-charts";
 import { useLanguage } from "../context/languageContextDef";
+import {
+  formatMoney as money,
+  formatQty as qty,
+  isDustPosition,
+  signClass,
+} from "../utils/format";
 
 /* ---------- Ayarlar ---------- */
 const API_BASE = "/api";
 const DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"];
-
-// Kırıntı tespiti için adım değerleri (Market.tsx'tekiyle aynı)
-const STEP_SIZES: Record<string, string> = {
-  BTCUSDT: "0.00001",
-  ETHUSDT: "0.0001",
-  BNBUSDT: "0.001",
-  SOLUSDT: "0.001",
-  XRPUSDT: "0.1",
-};
 
 type MarketSymbol = { symbol: string };
 
@@ -72,48 +69,9 @@ async function apiGet<T>(path: string): Promise<T> {
   return data as T;
 }
 
-/* ---------- Biçimlendirme (para string, decimal.js) ---------- */
-function money(s: string, digits = 2) {
-  try {
-    const [int, frac] = new Decimal(s).toFixed(digits).split(".");
-    const neg = int.startsWith("-");
-    const body = (neg ? int.slice(1) : int).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-    return `${neg ? "-" : ""}${body}${frac ? "." + frac : ""}`;
-  } catch {
-    return s;
-  }
-}
-
-function qty(s: string) {
-  try {
-    return new Decimal(s).toFixed(); // üstel gösterim yok, gereksiz sıfır yok
-  } catch {
-    return s;
-  }
-}
-
-// Sadece renk için işaret bakılır, K/Z hesaplanmaz
-function signClass(s: string) {
-  try {
-    const d = new Decimal(s);
-    if (d.gt(0)) return "price-up";
-    if (d.lt(0)) return "price-down";
-  } catch {
-    /* geçersiz değer */
-  }
-  return "";
-}
-
-// Satılamayan kırıntı: miktar > 0 ama borsa adımının (stepSize) altında
+/* ---------- Biçimlendirme ve pozisyon yardımcıları ---------- */
 function isDust(p: Position) {
-  const step = STEP_SIZES[p.symbol];
-  if (!step) return false;
-  try {
-    const q = new Decimal(p.quantity);
-    return q.gt(0) && q.lt(step);
-  } catch {
-    return false;
-  }
+  return isDustPosition(p.symbol, p.quantity);
 }
 
 function hasQuantity(p: Position) {

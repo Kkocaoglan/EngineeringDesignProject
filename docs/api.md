@@ -8,6 +8,9 @@ Kurallar:
 - Durum değiştiren isteklerde (POST/PUT/PATCH/DELETE) Origin başlığı uygulamanın kendi adresi
   değilse → 403 BAD_ORIGIN (CSRF koruması)
 - İstek sınırı aşılırsa → 429 TOO_MANY_REQUESTS + "Retry-After: <saniye>" başlığı
+- Doğrulama hatasında (eksik/geçersiz alan) → 422 VALIDATION_ERROR (alan adlarını ve nedeni
+  döner; gönderilen girdi değerlerini asla yansıtmaz)
+- İstek gövdesi sınırı (varsayılan 64 KiB, `MAX_BODY_BYTES`) aşılırsa → 413 PAYLOAD_TOO_LARGE
 
 ## Sistem
 GET /health → 200 {"status":"ok"}
@@ -16,6 +19,7 @@ GET /ready  → 200 {"db":"ok","market":"HEALTHY","symbols_open":5} | 503
 ## Kimlik (K1)
 POST /auth/register {email, password}  → 201 {id, email}
                                         → 409 EMAIL_TAKEN · 422 doğrulama hatası (şifre en az 8 karakter)
+                                        → 429 TOO_MANY_REQUESTS (genel — tüm istemciler için toplam dakikada en fazla 20 kayıt, ayarlanabilir)
 POST /auth/login    {email, password}  → 200 {id, email} + httpOnly çerez "session"
                                         → 401 INVALID_CREDENTIALS
                                         → 429 TOO_MANY_REQUESTS (e-posta başına dakikada 5 deneme)
@@ -72,7 +76,9 @@ Fiyat kaynağı (K1 ↔ K3): backend/app/orders/quotes.py
 GET /portfolio
 → {"cash":"...","equity":"...","realized_pnl":"...","unrealized_pnl":"...","valued_at":"...",
    "positions":[{"symbol":"BTCUSDT","quantity":"...","avg_cost":"...","market_value":"...","unrealized_pnl":"..."}]}
-GET /portfolio/history?range=1d → [{"taken_at":"...","equity":"..."}]
+GET /portfolio/history?range=1d   (range: 1h|1d|7d|30d; taken_at artan sırada)
+→ 200 [{"taken_at":"...","equity":"..."}]
+→ 401 NOT_AUTHENTICATED · 422 geçersiz range
 
 ## Canlı yayın (K3)
 GET /stream (SSE)

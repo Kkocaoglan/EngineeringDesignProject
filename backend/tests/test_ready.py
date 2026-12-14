@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.main import app, check_db_ready, get_ready_clock
+from app.main import app, check_db_ready, db_ready_dep, get_ready_clock
 from app.market.provider import QuoteStore, get_quote_store
 from app.orders.quotes import Quote
 from tests.fake_clock import FakeClock
@@ -43,7 +43,8 @@ async def test_ready_returns_200_healthy_with_all_symbols_open():
         assert resp.status_code == 200
         assert resp.json() == {"db": "ok", "market": "HEALTHY", "symbols_open": 5}
     finally:
-        app.dependency_overrides.clear()
+        app.dependency_overrides.pop(get_quote_store, None)
+        app.dependency_overrides.pop(get_ready_clock, None)
 
 
 @pytest.mark.asyncio
@@ -67,7 +68,8 @@ async def test_ready_returns_200_with_partial_symbols_and_down_when_stale():
             assert r2.status_code == 200
             assert r2.json() == {"db": "ok", "market": "DOWN", "symbols_open": 0}
     finally:
-        app.dependency_overrides.clear()
+        app.dependency_overrides.pop(get_quote_store, None)
+        app.dependency_overrides.pop(get_ready_clock, None)
 
 
 @pytest.mark.asyncio
@@ -76,7 +78,7 @@ async def test_ready_returns_503_when_db_is_unavailable():
     store.update(_make_quote("BTCUSDT", NOW))
     clock = FakeClock(NOW)
 
-    app.dependency_overrides[check_db_ready] = lambda: False
+    app.dependency_overrides[db_ready_dep] = lambda: False
     app.dependency_overrides[get_quote_store] = lambda: store
     app.dependency_overrides[get_ready_clock] = lambda: clock
     try:
@@ -85,7 +87,17 @@ async def test_ready_returns_503_when_db_is_unavailable():
         assert resp.status_code == 503
         assert resp.json() == {"db": "down", "market": "HEALTHY", "symbols_open": 1}
     finally:
-        app.dependency_overrides.clear()
+        app.dependency_overrides.pop(db_ready_dep, None)
+        app.dependency_overrides.pop(get_quote_store, None)
+        app.dependency_overrides.pop(get_ready_clock, None)
+
+
+def test_ready_openapi_has_no_parameters():
+    """/ready endpoint'i dışarıya timeout vb. query parametresi açmamalı."""
+    app.openapi_schema = None
+    schema = app.openapi()
+    ready_get = schema["paths"]["/ready"]["get"]
+    assert not ready_get.get("parameters")
 
 
 @pytest.mark.asyncio

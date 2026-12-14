@@ -2,10 +2,12 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -13,7 +15,7 @@ from sqlalchemy import text
 from app.auth.router import router as auth_router
 from app.config import Settings, get_settings
 from app.db import engine
-from app.errors import AppError, app_error_handler
+from app.errors import AppError, app_error_handler, validation_error_handler
 from app.market.binance import get_binance_provider
 from app.market.candles import get_kline_stream, sync_candles
 from app.market.clock import Clock, SystemClock
@@ -21,8 +23,10 @@ from app.market.exchange_info import sync_assets
 from app.market.guard import QuoteGuard
 from app.market.provider import QuoteStore, get_quote_store
 from app.market.router import router as market_router
+from app.middleware import BodySizeLimitMiddleware
 from app.orders.router import router as orders_router
 from app.portfolio.router import router as portfolio_router
+from app.portfolio.snapshots import run_snapshot_loop
 from app.stream.router import router as stream_router
 
 settings = get_settings()
@@ -60,10 +64,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         provider = get_random_walk_provider()
         provider.load_snapshot()
         market_task = asyncio.create_task(provider.run_forever())
+    snapshot_task = asyncio.create_task(run_snapshot_loop())
     try:
         yield
     finally:
-        for task in (market_task, kline_task):
+        for task in (market_task, kline_task, snapshot_task):
             if task is not None:
                 task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -72,6 +77,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Sanal Portföy API", version="0.1.0", lifespan=lifespan)
 
+# Middleware sırası (dıştan içe): origin_check → CORSMiddleware → BodySizeLimitMiddleware.
+# Böylece 413 cevapları CORS başlığı alır, yabancı Origin'ler gövde okunmadan 403 döner.
+app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=settings.max_body_bytes)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
@@ -80,6 +88,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_exception_handler(AppError, app_error_handler)
+app.add_exception_handler(RequestValidationError, validation_error_handler)
 
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -132,6 +141,11 @@ async def check_db_ready(timeout: float = DB_READY_TIMEOUT) -> bool:
         return False
 
 
+async def db_ready_dep() -> bool:
+    """FastAPI Depends sarmalayıcısı; timeout dışarıya query param olarak açılmaz."""
+    return await check_db_ready()
+
+
 def get_ready_clock() -> Clock:
     return SystemClock()
 
@@ -149,7 +163,7 @@ async def health() -> dict[str, str]:
 )
 async def ready(
     response: Response,
-    db_ok: Annotated[bool, Depends(check_db_ready)],
+    db_ok: Annotated[bool, Depends(db_ready_dep)],
     settings: Annotated[Settings, Depends(get_settings)],
     store: Annotated[QuoteStore, Depends(get_quote_store)],
     clock: Annotated[Clock, Depends(get_ready_clock)],
@@ -169,3 +183,48 @@ async def ready(
         market=guard.state,
         symbols_open=symbols_open,
     )
+
+
+def _custom_openapi() -> dict[str, Any]:
+    """Varsayılan 422 HTTPValidationError şemasını proje hata biçimine (ErrorBody) çevirir."""
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        openapi_version=app.openapi_version,
+        routes=app.routes,
+    )
+    schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+    schemas["ErrorBody"] = {
+        "title": "ErrorBody",
+        "type": "object",
+        "properties": {
+            "error": {
+                "title": "Error",
+                "type": "object",
+                "properties": {
+                    "code": {"title": "Code", "type": "string"},
+                    "message": {"title": "Message", "type": "string"},
+                },
+                "required": ["code", "message"],
+            }
+        },
+        "required": ["error"],
+    }
+    schemas.pop("HTTPValidationError", None)
+    schemas.pop("ValidationError", None)
+    for path_item in schema.get("paths", {}).values():
+        for operation in path_item.values():
+            if not isinstance(operation, dict):
+                continue
+            resp_422 = operation.get("responses", {}).get("422")
+            if isinstance(resp_422, dict):
+                resp_422["content"] = {
+                    "application/json": {"schema": {"$ref": "#/components/schemas/ErrorBody"}}
+                }
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = _custom_openapi

@@ -25,6 +25,7 @@ read_env_key() {
   val="${val%\"}"
   val="${val#\'}"
   val="${val%\'}"
+  [[ -n "$val" ]] || return 1
   printf '%s' "$val"
 }
 

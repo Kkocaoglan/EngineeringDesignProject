@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # PostgreSQL geri yükleme betiği (K3 · görev 3.13 / Kapı 3).
-# Akış: arşiv doğrula -> onay -> backend durdur -> şema sıfırla + pg_restore (--single-transaction)
-#       -> backend başlat -> mutabakat (reconcile).
+# Akış: arşiv doğrula -> onay -> backend durdur -> tek işlemde şema sıfırla + geri yükle
+#       -> mutabakat (reconcile) -> backend başlat -> /ready doğrula.
 
 set -euo pipefail
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -62,6 +63,7 @@ read_env_key() {
   val="${val%\"}"
   val="${val#\'}"
   val="${val%\'}"
+  [[ -n "$val" ]] || return 1
   printf '%s' "$val"
 }
 
@@ -97,28 +99,48 @@ if (( AUTO_YES == 0 )); then
   fi
 fi
 
+TMP_SQL="$(mktemp "${TMPDIR:-/tmp}/restore_sql.XXXXXX")"
+cleanup() {
+  rm -f "$TMP_SQL"
+}
+trap cleanup EXIT
+
+if ! docker compose exec -T db pg_restore \
+  --no-owner \
+  --no-privileges \
+  -f - < "$BACKUP_FILE" > "$TMP_SQL"; then
+  echo "HATA: pg_restore arşivi çözemedi, veritabanına ve backend'e dokunulmadı: $BACKUP_FILE" >&2
+  exit 1
+fi
+
+if [[ ! -s "$TMP_SQL" ]]; then
+  echo "HATA: Çözülen SQL boş, veritabanına ve backend'e dokunulmadı: $BACKUP_FILE" >&2
+  exit 1
+fi
+
 echo "2/5) Backend durduruluyor..."
 docker compose stop backend
 
-echo "3/5) Şema sıfırlanıyor ve pg_restore (--single-transaction) çalıştırılıyor..."
-docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 \
-  -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-
-docker compose exec -T db pg_restore \
+echo "3/5) Tek işlemde (DROP SCHEMA + restore --single-transaction) geri yükleniyor..."
+{
+  printf 'DROP SCHEMA public CASCADE;\nCREATE SCHEMA public;\n'
+  cat "$TMP_SQL"
+} | docker compose exec -T db psql \
   -U "$POSTGRES_USER" \
   -d "$POSTGRES_DB" \
-  --single-transaction \
-  --no-owner \
-  --no-privileges \
-  --exit-on-error < "$BACKUP_FILE"
+  -v ON_ERROR_STOP=1 \
+  --single-transaction
 
-echo "4/5) Backend başlatılıyor..."
+echo "4/5) Mutabakat (reconcile) backend trafiğe açılmadan çalıştırılıyor..."
+docker compose run --rm --no-deps backend python -m app.reconcile
+
+echo "5/5) Backend başlatılıyor ve /ready kontrolü bekleniyor..."
 docker compose up -d backend
 
 BACKEND_READY=0
 for _ in $(seq 1 30); do
   if docker compose exec -T backend python -c \
-    "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)" \
+    "import urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3); assert r.status == 200" \
     >/dev/null 2>&1; then
     BACKEND_READY=1
     break
@@ -126,11 +148,8 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 if (( BACKEND_READY == 0 )); then
-  echo "HATA: Backend 30 saniye içinde /health 200 dönmedi." >&2
+  echo "HATA: Backend 30 saniye içinde /ready 200 dönmedi." >&2
   exit 1
 fi
 
-echo "5/5) Mutabakat (reconcile) çalıştırılıyor..."
-docker compose exec -T backend python -m app.reconcile
-
-echo "Geri yükleme ve mutabakat başarıyla tamamlandı."
+echo "Geri yükleme, mutabakat ve /ready kontrolü başarıyla tamamlandı."
