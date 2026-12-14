@@ -1,3 +1,6 @@
+# Portlar sadece bu bilgisayardan erişilebilir; telefondan/yerel ağdan denemek için 127.0.0.1:
+# ön eki YALNIZCA frontend (5173) ve gerekirse backend (8000) satırlarından geçici olarak
+# kaldırılır; db (5432) satırından asla kaldırılmaz.
 services:
   db:
     image: postgres:16
@@ -7,7 +10,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -24,23 +27,25 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     # TEK işçi: fiyat hafızası tek süreçte tutulur
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1"
+    command: sh -c "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
       timeout: 3s
       retries: 5
+      start_period: 20s
 
   frontend:
     build: ./frontend
     environment:
       VITE_API_TARGET: http://backend:8000
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   pgdata:

@@ -74,6 +74,6 @@ jobs:
       - name: Tip kontrolü
         run: npx tsc -b --noEmit
       - name: Birim testleri
-        run: npx vitest run --passWithNoTests
+        run: npx vitest run
       - name: Derleme
         run: npm run build

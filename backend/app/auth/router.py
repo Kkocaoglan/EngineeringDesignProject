@@ -16,6 +16,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.errors import AppError
 from app.models import Account, CashEntry, User
+from app.money import fmt
 from app.ratelimit import login_limiter, register_limiter
 
 router = APIRouter(tags=["auth"])
@@ -98,4 +99,4 @@ async def me(user: Annotated[User, Depends(current_user)], session: SessionDep) 
     account = (
         await session.execute(select(Account).where(Account.user_id == user.id))
     ).scalar_one()
-    return MeOut(id=str(user.id), email=user.email, cash=str(account.cash))
+    return MeOut(id=str(user.id), email=user.email, cash=fmt(account.cash))
