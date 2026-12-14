@@ -16,6 +16,7 @@ GET /ready  → 200 {"db":"ok","market":"HEALTHY","symbols_open":5} | 503
 ## Kimlik (K1)
 POST /auth/register {email, password}  → 201 {id, email}
                                         → 409 EMAIL_TAKEN · 422 doğrulama hatası (şifre en az 8 karakter)
+                                        → 429 TOO_MANY_REQUESTS (genel — tüm istemciler için toplam dakikada en fazla 20 kayıt, ayarlanabilir)
 POST /auth/login    {email, password}  → 200 {id, email} + httpOnly çerez "session"
                                         → 401 INVALID_CREDENTIALS
                                         → 429 TOO_MANY_REQUESTS (e-posta başına dakikada 5 deneme)

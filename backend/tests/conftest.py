@@ -12,7 +12,7 @@ from app.main import app
 from app.market.clock import FakeClock
 from app.market.provider import QuoteStore
 from app.market.replay import ReplayProvider
-from app.ratelimit import login_limiter, order_limiter
+from app.ratelimit import login_limiter, order_limiter, register_limiter
 from tests.fakes import FakeQuoteSource
 
 TABLES = "portfolio_snapshots, cash_entries, trades, orders, positions, assets, accounts, users"
@@ -30,6 +30,7 @@ async def clean_db():
 def reset_rate_limits():
     """İstek sınırı sayaçları süreç boyunca tutulur; her test temiz başlasın."""
     login_limiter.reset()
+    register_limiter.reset()
     order_limiter.reset()
     yield
 
