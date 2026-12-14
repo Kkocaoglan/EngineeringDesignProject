@@ -1,0 +1,86 @@
+"""GET /ready hazırlık kontrolü testleri (K3 · görev 3.13 / Kapı 3)."""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.main import app, check_db_ready, get_ready_clock
+from app.market.provider import QuoteStore, get_quote_store
+from app.orders.quotes import Quote
+from tests.fake_clock import FakeClock
+
+NOW = datetime(2026, 10, 18, 12, 0, 0, tzinfo=UTC)
+SYMBOLS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"]
+
+
+def _make_quote(symbol: str, received_at: datetime = NOW) -> Quote:
+    return Quote(
+        symbol=symbol,
+        bid=Decimal("100.00"),
+        ask=Decimal("101.00"),
+        bid_qty=Decimal("10"),
+        ask_qty=Decimal("10"),
+        received_at=received_at,
+    )
+
+
+@pytest.mark.asyncio
+async def test_ready_returns_200_healthy_with_all_symbols_open():
+    store = QuoteStore()
+    for sym in SYMBOLS:
+        store.update(_make_quote(sym, NOW))
+    clock = FakeClock(NOW)
+
+    app.dependency_overrides[get_quote_store] = lambda: store
+    app.dependency_overrides[get_ready_clock] = lambda: clock
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/ready")
+        assert resp.status_code == 200
+        assert resp.json() == {"db": "ok", "market": "HEALTHY", "symbols_open": 5}
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ready_returns_200_with_partial_symbols_and_down_when_stale():
+    store = QuoteStore()
+    store.update(_make_quote("BTCUSDT", NOW))
+    store.update(_make_quote("ETHUSDT", NOW))
+    clock = FakeClock(NOW)
+
+    app.dependency_overrides[get_quote_store] = lambda: store
+    app.dependency_overrides[get_ready_clock] = lambda: clock
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r1 = await client.get("/ready")
+            assert r1.status_code == 200
+            assert r1.json() == {"db": "ok", "market": "HEALTHY", "symbols_open": 2}
+
+            # 6 saniye sonra tüm fiyatlar bayatlar → market DOWN, symbols_open 0 (DB hâlâ ok)
+            clock.advance(6)
+            r2 = await client.get("/ready")
+            assert r2.status_code == 200
+            assert r2.json() == {"db": "ok", "market": "DOWN", "symbols_open": 0}
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ready_returns_503_when_db_is_unavailable():
+    store = QuoteStore()
+    store.update(_make_quote("BTCUSDT", NOW))
+    clock = FakeClock(NOW)
+
+    app.dependency_overrides[check_db_ready] = lambda: False
+    app.dependency_overrides[get_quote_store] = lambda: store
+    app.dependency_overrides[get_ready_clock] = lambda: clock
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/ready")
+        assert resp.status_code == 503
+        assert resp.json() == {"db": "down", "market": "HEALTHY", "symbols_open": 1}
+    finally:
+        app.dependency_overrides.clear()

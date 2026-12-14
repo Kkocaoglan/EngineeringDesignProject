@@ -364,6 +364,37 @@
         "title": "QuoteOut",
         "type": "object"
       },
+      "ReadyOut": {
+        "properties": {
+          "db": {
+            "enum": [
+              "ok",
+              "down"
+            ],
+            "title": "Db",
+            "type": "string"
+          },
+          "market": {
+            "enum": [
+              "HEALTHY",
+              "DOWN"
+            ],
+            "title": "Market",
+            "type": "string"
+          },
+          "symbols_open": {
+            "title": "Symbols Open",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "db",
+          "market",
+          "symbols_open"
+        ],
+        "title": "ReadyOut",
+        "type": "object"
+      },
       "TradeOut": {
         "properties": {
           "ask": {
@@ -908,6 +939,28 @@
         "summary": "Get Portfolio",
         "tags": [
           "portfolio"
+        ]
+      }
+    },
+    "/ready": {
+      "get": {
+        "description": "Sistem hazırlık kontrolü: veritabanı + piyasa durumu. DB erişilemezse 503 döner.",
+        "operationId": "ready_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ready",
+        "tags": [
+          "system"
         ]
       }
     },

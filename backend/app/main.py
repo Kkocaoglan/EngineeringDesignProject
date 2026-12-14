@@ -2,17 +2,24 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from sqlalchemy import text
 
 from app.auth.router import router as auth_router
-from app.config import get_settings
+from app.config import Settings, get_settings
+from app.db import engine
 from app.errors import AppError, app_error_handler
 from app.market.binance import get_binance_provider
 from app.market.candles import get_kline_stream, sync_candles
+from app.market.clock import Clock, SystemClock
 from app.market.exchange_info import sync_assets
+from app.market.guard import QuoteGuard
+from app.market.provider import QuoteStore, get_quote_store
 from app.market.router import router as market_router
 from app.orders.router import router as orders_router
 from app.portfolio.router import router as portfolio_router
@@ -100,6 +107,51 @@ app.include_router(portfolio_router)
 app.include_router(stream_router)
 
 
+class ReadyOut(BaseModel):
+    db: Literal["ok", "down"]
+    market: Literal["HEALTHY", "DOWN"]
+    symbols_open: int
+
+
+async def check_db_ready() -> bool:
+    """Veritabanı bağlantısının çalıştığını SELECT 1 ile doğrular."""
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+
+
+def get_ready_clock() -> Clock:
+    return SystemClock()
+
+
 @app.get("/health", tags=["system"])
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/ready", tags=["system"], response_model=ReadyOut)
+async def ready(
+    response: Response,
+    db_ok: Annotated[bool, Depends(check_db_ready)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    store: Annotated[QuoteStore, Depends(get_quote_store)],
+    clock: Annotated[Clock, Depends(get_ready_clock)],
+) -> ReadyOut:
+    """Sistem hazırlık kontrolü: veritabanı + piyasa durumu. DB erişilemezse 503 döner."""
+    guard = QuoteGuard(
+        store=store,
+        clock=clock,
+        stale_seconds=settings.quote_stale_seconds,
+        symbols=settings.symbol_list,
+    )
+    symbols_open = sum(1 for sym in settings.symbol_list if guard.is_tradeable(sym))
+    if not db_ok:
+        response.status_code = 503
+    return ReadyOut(
+        db="ok" if db_ok else "down",
+        market=guard.state,
+        symbols_open=symbols_open,
+    )
