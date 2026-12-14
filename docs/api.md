@@ -36,6 +36,7 @@ Header: Idempotency-Key: <uuid>   (her form açılışında yeni; tekrar denemed
 Body: {"symbol":"BTCUSDT","side":"BUY","quantity":"0.01","expected_price":"100010.00"}
       quantity ve expected_price STRING (JSON sayı gönderilirse 422). expected_price opsiyonel,
       K2 her zaman önizlemedeki ask (alış) / bid (satış) değerini gönderir.
+      quantity ve expected_price en fazla 12 tam, 8 ondalık hane kabul eder (yalnızca ASCII rakamlar; uymazsa 422).
       Miktar stepSize'a AŞAĞI yuvarlanır; cevaptaki quantity gerçekleşen miktardır.
 → 201 {"order_id":"...","trade_id":"...","symbol":"BTCUSDT","side":"BUY",
        "fill_price":"100010.00000000","quantity":"0.01000000","fee":"1.00010000",
@@ -52,8 +53,9 @@ Body: {"symbol":"BTCUSDT","side":"BUY","quantity":"0.01","expected_price":"10001
 
 GET /trades?limit=50&cursor=...   (en yeniden eskiye; limit 1–100; cursor en fazla 200 karakter)
 → 200 {"items":[{"id","order_id","symbol","side","quantity","price","notional","fee",
-                 "realized_pnl","bid","ask","quote_received_at","created_at"}],
+                 "realized_pnl","bid","ask","quote_received_at","created_at","source"}],
        "next_cursor":"..." | null}
+       source: live | replay | random; işlem anındaki MARKET_SOURCE.
 → 400 BAD_CURSOR · 401 NOT_AUTHENTICATED · 422 geçersiz limit veya >200 karakter cursor
 
 GET /trades/{trade_id}            (tek işlem; yukarıdaki items[] elemanıyla aynı biçim)
