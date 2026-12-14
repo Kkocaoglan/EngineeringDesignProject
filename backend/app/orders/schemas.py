@@ -4,7 +4,7 @@ from pydantic import BaseModel, StringConstraints
 
 # Para/miktar API'de her zaman STRING. JSON sayı (0.01) gönderilirse 422 döner: float'a hiç
 # dönüşmeden Decimal(str) ile okunur.
-DecimalStr = Annotated[str, StringConstraints(pattern=r"^\d{1,12}(\.\d{1,8})?$")]
+DecimalStr = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,12}(\.[0-9]{1,8})?$")]
 Symbol = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{2,20}$")]
 
 

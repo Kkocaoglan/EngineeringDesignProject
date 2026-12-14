@@ -36,7 +36,7 @@ Header: Idempotency-Key: <uuid>   (her form açılışında yeni; tekrar denemed
 Body: {"symbol":"BTCUSDT","side":"BUY","quantity":"0.01","expected_price":"100010.00"}
       quantity ve expected_price STRING (JSON sayı gönderilirse 422). expected_price opsiyonel,
       K2 her zaman önizlemedeki ask (alış) / bid (satış) değerini gönderir.
-      quantity ve expected_price en fazla 12 tam, 8 ondalık hane kabul eder (aşılırsa 422).
+      quantity ve expected_price en fazla 12 tam, 8 ondalık hane kabul eder (yalnızca ASCII rakamlar; uymazsa 422).
       Miktar stepSize'a AŞAĞI yuvarlanır; cevaptaki quantity gerçekleşen miktardır.
 → 201 {"order_id":"...","trade_id":"...","symbol":"BTCUSDT","side":"BUY",
        "fill_price":"100010.00000000","quantity":"0.01000000","fee":"1.00010000",
