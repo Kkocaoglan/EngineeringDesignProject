@@ -113,17 +113,12 @@ select {
   box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
 }
 
-.login-logo {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #38bdf8, #0284c7);
-  color: #0b1120;
-  font-weight: 800;
-  font-size: 18px;
-  letter-spacing: -0.5px;
+.login-logo-img {
+  display: block;
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  object-fit: cover;
 }
 
 .login-card h1 {

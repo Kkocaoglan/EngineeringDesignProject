@@ -15,6 +15,7 @@ import json
 import logging
 import random
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -178,18 +179,33 @@ class CandleStore:
             by_time[candle.open_time] = candle
         self._candles[sym] = self._trim(by_time)
 
-    def merge_candles(self, symbol: str, candles: Iterable[Candle]) -> datetime | None:
-        """Gelen mumları mevcut geçmişi silmeden/kırpmadan birleştirir; en yeni open_time döner."""
+    def merge_candles(
+        self,
+        symbol: str,
+        candles: Iterable[Candle],
+        preserve_live: set[datetime] | None = None,
+    ) -> datetime | None:
+        """Gelen mumları mevcut geçmişi silmeden/kırpmadan birleştirir; en yeni open_time döner.
+
+        `preserve_live` verilirse, REST'in en son (açık) dakikası canlı WS'ten bu oturumda zaten
+        alındıysa o açık mum REST'in daha eski anlık görüntüsüyle ezilmez; önceki (kapanmış)
+        dakikalar her zaman REST ile güncellenir.
+        """
         incoming = list(candles)
         if not incoming:
             return None
         sym = symbol.upper()
         by_time = self._candles.setdefault(sym, {})
-        latest_open: datetime | None = None
+        latest_open = max(c.open_time for c in incoming)
         for candle in incoming:
+            if (
+                preserve_live
+                and candle.open_time == latest_open
+                and candle.open_time in preserve_live
+                and candle.open_time in by_time
+            ):
+                continue
             by_time[candle.open_time] = candle
-            if latest_open is None or candle.open_time > latest_open:
-                latest_open = candle.open_time
         if len(by_time) > self._max_candles:
             self._candles[sym] = self._trim(by_time)
         return latest_open
@@ -204,7 +220,10 @@ class CandleStore:
     def update_from_quote(self, quote: Quote) -> Candle:
         """Replay/random modlarında akan Quote (bid) fiyatından 1 dakikalık OHLC mum üretir."""
         sym = quote.symbol.upper()
-        open_time = quote.received_at.astimezone(UTC).replace(second=0, microsecond=0)
+        received = quote.received_at
+        if received.tzinfo is None:
+            received = received.replace(tzinfo=UTC)
+        open_time = received.astimezone(UTC).replace(second=0, microsecond=0)
         price = quote.bid
         existing = self._candles.get(sym, {}).get(open_time)
         if existing is None:
@@ -261,6 +280,47 @@ async def fetch_klines(
     return parse_rest_klines(symbol, response.json())
 
 
+async def sync_candles_with_watermarks(
+    symbols: Sequence[str] | None = None,
+    limit: int = DEFAULT_CANDLE_LIMIT,
+    interval: str = DEFAULT_INTERVAL,
+    store: CandleStore | None = None,
+    client: httpx.AsyncClient | None = None,
+    preserve_live_by_symbol: dict[str, set[datetime]] | None = None,
+) -> dict[str, datetime]:
+    """Semboller için mum geçmişini REST'ten çekip birleştirir.
+
+    Yalnızca REST'ten başarıyla güncellenen sembollerin en yeni `open_time` değerini
+    (watermark) sözlük olarak döner; başarısız semboller için watermark üretilmez.
+    """
+    settings = get_settings()
+    target_symbols = [s.upper() for s in (symbols if symbols is not None else settings.symbol_list)]
+    target_store = store if store is not None else get_candle_store()
+
+    async def _load_one(sym: str, http_client: httpx.AsyncClient) -> tuple[str, datetime | None]:
+        try:
+            candles = await fetch_klines(sym, limit=limit, interval=interval, client=http_client)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            logger.warning("%s mum geçmişi alınamadı: %r", sym, exc)
+            return sym, None
+        if not candles:
+            logger.warning("%s için hiç geçerli mum dönmedi, mevcut geçmiş korundu", sym)
+            return sym, None
+        preserve_live = preserve_live_by_symbol.get(sym) if preserve_live_by_symbol else None
+        latest_open = target_store.merge_candles(sym, candles, preserve_live=preserve_live)
+        return sym, latest_open
+
+    if client is None:
+        async with httpx.AsyncClient() as own_client:
+            results = await asyncio.gather(*(_load_one(sym, own_client) for sym in target_symbols))
+    else:
+        results = await asyncio.gather(*(_load_one(sym, client) for sym in target_symbols))
+
+    watermarks = {sym: latest for sym, latest in results if latest is not None}
+    logger.info("Mum geçmişi yüklendi: %d/%d sembol", len(watermarks), len(target_symbols))
+    return watermarks
+
+
 async def sync_candles(
     symbols: Sequence[str] | None = None,
     limit: int = DEFAULT_CANDLE_LIMIT,
@@ -273,31 +333,14 @@ async def sync_candles(
     Binance'e ulaşılamazsa hata fırlatmaz; mevcut geçmiş korunur ve uygulama devam eder.
     Başarıyla güncellenen sembol sayısını döner.
     """
-    settings = get_settings()
-    target_symbols = [s.upper() for s in (symbols if symbols is not None else settings.symbol_list)]
-    target_store = store if store is not None else get_candle_store()
-
-    async def _load_one(sym: str, http_client: httpx.AsyncClient) -> bool:
-        try:
-            candles = await fetch_klines(sym, limit=limit, interval=interval, client=http_client)
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-            logger.warning("%s mum geçmişi alınamadı: %r", sym, exc)
-            return False
-        if not candles:
-            logger.warning("%s için hiç geçerli mum dönmedi, mevcut geçmiş korundu", sym)
-            return False
-        target_store.merge_candles(sym, candles)
-        return True
-
-    if client is None:
-        async with httpx.AsyncClient() as own_client:
-            results = await asyncio.gather(*(_load_one(sym, own_client) for sym in target_symbols))
-    else:
-        results = await asyncio.gather(*(_load_one(sym, client) for sym in target_symbols))
-
-    loaded = sum(1 for ok in results if ok)
-    logger.info("Mum geçmişi yüklendi: %d/%d sembol", loaded, len(target_symbols))
-    return loaded
+    watermarks = await sync_candles_with_watermarks(
+        symbols=symbols,
+        limit=limit,
+        interval=interval,
+        store=store,
+        client=client,
+    )
+    return len(watermarks)
 
 
 class BinanceKlineStream:
@@ -338,25 +381,26 @@ class BinanceKlineStream:
             return True
         return False
 
-    async def _backfill_gap(self) -> dict[str, datetime]:
-        """Kaçan dakikaları REST klines ile doldurur; hata olursa sağlıklı WS'yi koparmaz.
+    async def _backfill_gap(
+        self,
+        watermarks: dict[str, datetime],
+        live_open_times: dict[str, set[datetime]],
+    ) -> None:
+        """Kaçan dakikaları arka planda REST klines ile doldurur; hata sağlıklı WS'yi koparmaz.
 
-        Sembol başına REST'ten dönen en son mumun `open_time` değerini döner; böylece kuyrukta
-        bekleyen daha eski bir dakikaya ait WS karesi kapanmış REST mumunu ezemez.
+        Watermark yalnızca REST'ten başarıyla güncellenen sembollerin `merge_candles()` dönüşünden
+        yazılır; böylece başarısız sembollerde eski mumdan sahte watermark üretilmez.
         """
-        watermarks: dict[str, datetime] = {}
         try:
-            await sync_candles(
+            updated = await sync_candles_with_watermarks(
                 symbols=self._symbols,
                 limit=DEFAULT_CANDLE_LIMIT,
                 interval=self._interval,
                 store=self._store,
                 client=self._http_client,
+                preserve_live_by_symbol=live_open_times,
             )
-            for sym in self._symbols:
-                latest = self._store.get_candles(sym, limit=1)
-                if latest:
-                    watermarks[sym] = latest[-1].open_time
+            watermarks.update(updated)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -365,11 +409,11 @@ class BinanceKlineStream:
                 exc,
                 exc_info=True,
             )
-        return watermarks
 
     async def run(self) -> None:
-        """Tek oturum: bağlan, gerekirse boşluğu doldur ve kline mesajlarını dinle."""
+        """Tek oturum: bağlan, gerekirse arka planda boşluğu doldur ve kline mesajlarını dinle."""
         allowed = set(self._symbols)
+        backfill_task: asyncio.Task[None] | None = None
         try:
             async with self._connect(
                 self._url,
@@ -385,21 +429,34 @@ class BinanceKlineStream:
                     ", ".join(self._symbols),
                 )
                 watermarks: dict[str, datetime] = {}
+                live_open_times: dict[str, set[datetime]] = {}
                 if self._should_backfill():
-                    logger.info("Kline geçmişi REST ile birleştirilerek dolduruluyor...")
-                    watermarks = await self._backfill_gap()
+                    logger.info(
+                        "Kline geçmişi arka planda REST ile birleştirilerek dolduruluyor..."
+                    )
+                    backfill_task = asyncio.create_task(
+                        self._backfill_gap(watermarks, live_open_times)
+                    )
                 self._had_connect_failure = False
 
-                async for raw in websocket:
-                    candle = parse_kline_message(raw, allowed=allowed, interval=self._interval)
-                    if candle is None:
-                        continue
-                    # Dakika sınırı yarışı: kuyrukta kalmış eski dakikanın karesi REST'in
-                    # kapanmış/kesin mumunu ezemez.
-                    min_open = watermarks.get(candle.symbol)
-                    if min_open is not None and candle.open_time < min_open:
-                        continue
-                    self._store.upsert(candle)
+                try:
+                    async for raw in websocket:
+                        candle = parse_kline_message(raw, allowed=allowed, interval=self._interval)
+                        if candle is None:
+                            continue
+                        # Dakika sınırı yarışı: kuyrukta kalmış eski dakikanın karesi REST'in
+                        # kapanmış/kesin mumunu ezemez.
+                        min_open = watermarks.get(candle.symbol)
+                        if min_open is not None and candle.open_time < min_open:
+                            continue
+                        if backfill_task is not None and not backfill_task.done():
+                            live_open_times.setdefault(candle.symbol, set()).add(candle.open_time)
+                        self._store.upsert(candle)
+                finally:
+                    if backfill_task is not None and not backfill_task.done():
+                        backfill_task.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await backfill_task
         finally:
             self._connected = False
 
