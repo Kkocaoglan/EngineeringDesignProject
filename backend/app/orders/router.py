@@ -2,7 +2,7 @@
 
 import base64
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated
 
@@ -60,9 +60,16 @@ def _encode_cursor(trade: Trade) -> str:
 
 def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
     try:
-        created_at, trade_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|")
-        return datetime.fromisoformat(created_at), uuid.UUID(trade_id)
-    except ValueError as exc:
+        raw = base64.urlsafe_b64decode(cursor.encode()).decode()
+        parts = raw.split("|")
+        if len(parts) != 2:
+            raise ValueError("imleç iki parçadan oluşmalı")
+        dt = datetime.fromisoformat(parts[0])
+        if dt.tzinfo is None or dt.utcoffset() is None:
+            raise ValueError("imleç tarihi saat dilimli olmalı")
+        return dt.astimezone(UTC), uuid.UUID(parts[1])
+    except (ValueError, OverflowError) as exc:
+        # binascii.Error ve UnicodeDecodeError da ValueError alt sınıfıdır
         raise AppError(400, "BAD_CURSOR", "Geçersiz sayfa imleci.") from exc
 
 
@@ -70,7 +77,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
 async def list_trades(
     user: UserDep,
     session: SessionDep,
-    cursor: str | None = None,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> TradePage:
     """Kullanıcının işlemleri, en yeniden eskiye. next_cursor ile sonraki sayfa istenir."""
