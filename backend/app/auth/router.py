@@ -1,5 +1,7 @@
 """Kayıt, giriş, çıkış ve /me (K1 · Hafta 1 · görev 1.4)."""
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
@@ -14,10 +16,13 @@ from app.config import get_settings
 from app.db import get_session
 from app.errors import AppError
 from app.models import Account, CashEntry, User
-from app.ratelimit import login_limiter
+from app.money import fmt
+from app.ratelimit import login_limiter, register_limiter
 
 router = APIRouter(tags=["auth"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+# Argon2id varsayılan executor'ı (DNS/ağ çağrılarıyla paylaşılan) doldurmasın diye ayrı havuz.
+_argon2_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="argon2")
 
 
 def _normalize(email: str) -> str:
@@ -26,12 +31,18 @@ def _normalize(email: str) -> str:
 
 @router.post("/auth/register", status_code=status.HTTP_201_CREATED, response_model=UserOut)
 async def register(body: Credentials, session: SessionDep) -> UserOut:
+    # Genel kayıt hız sınırı: aşılırsa Argon2 çalıştırmadan 429 döndürür.
+    register_limiter.hit("global")
     settings = get_settings()
     email = _normalize(body.email)
+    # Argon2id CPU-yoğun; event loop ve varsayılan havuzu bloklamamak için ayrı havuzda çalışır.
+    password_hash = await asyncio.get_running_loop().run_in_executor(
+        _argon2_executor, hash_password, body.password
+    )
     try:
         # Kullanıcı + hesap + başlangıç bakiyesi TEK transaction: ya hepsi ya hiçbiri.
         async with session.begin():
-            user = User(email=email, password_hash=hash_password(body.password))
+            user = User(email=email, password_hash=password_hash)
             session.add(user)
             await session.flush()
             account = Account(user_id=user.id, cash=settings.starting_cash)
@@ -52,18 +63,26 @@ async def login(body: LoginRequest, session: SessionDep, response: Response) -> 
     user = (
         await session.execute(select(User).where(User.email == _normalize(body.email)))
     ).scalar_one_or_none()
-    if not verify_password(user.password_hash if user else None, body.password):
+    user_id = user.id if user else None
+    user_email = user.email if user else None
+    password_hash = user.password_hash if user else None
+    # Argon2 beklenirken DB bağlantısı havuza iade edilsin; rollback sonrası ORM'e erişilmez.
+    await session.rollback()
+    verified = await asyncio.get_running_loop().run_in_executor(
+        _argon2_executor, verify_password, password_hash, body.password
+    )
+    if not verified or user_id is None or user_email is None:
         raise AppError(401, "INVALID_CREDENTIALS", "E-posta veya şifre hatalı.")
     response.set_cookie(
         COOKIE_NAME,
-        make_session_token(user.id),
+        make_session_token(user_id),
         max_age=settings.session_max_age_seconds,
         httponly=True,
         samesite="lax",
         secure=settings.cookie_secure,
         path="/",
     )
-    return UserOut(id=str(user.id), email=user.email)
+    return UserOut(id=str(user_id), email=user_email)
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -80,4 +99,4 @@ async def me(user: Annotated[User, Depends(current_user)], session: SessionDep) 
     account = (
         await session.execute(select(Account).where(Account.user_id == user.id))
     ).scalar_one()
-    return MeOut(id=str(user.id), email=user.email, cash=str(account.cash))
+    return MeOut(id=str(user.id), email=user.email, cash=fmt(account.cash))
