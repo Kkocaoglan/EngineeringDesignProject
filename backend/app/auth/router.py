@@ -62,22 +62,26 @@ async def login(body: LoginRequest, session: SessionDep, response: Response) -> 
     user = (
         await session.execute(select(User).where(User.email == _normalize(body.email)))
     ).scalar_one_or_none()
+    user_id = user.id if user else None
+    user_email = user.email if user else None
     password_hash = user.password_hash if user else None
+    # Argon2 beklenirken DB bağlantısı havuza iade edilsin; rollback sonrası ORM'e erişilmez.
+    await session.rollback()
     verified = await asyncio.get_running_loop().run_in_executor(
         _argon2_executor, verify_password, password_hash, body.password
     )
-    if not verified:
+    if not verified or user_id is None or user_email is None:
         raise AppError(401, "INVALID_CREDENTIALS", "E-posta veya şifre hatalı.")
     response.set_cookie(
         COOKIE_NAME,
-        make_session_token(user.id),
+        make_session_token(user_id),
         max_age=settings.session_max_age_seconds,
         httponly=True,
         samesite="lax",
         secure=settings.cookie_secure,
         path="/",
     )
-    return UserOut(id=str(user.id), email=user.email)
+    return UserOut(id=str(user_id), email=user_email)
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
