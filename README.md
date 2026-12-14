@@ -28,9 +28,9 @@ Kurulum tamamlandığında adresler:
 Önemli notlar:
 
 - **`127.0.0.1` değil, `localhost` ile açın:** Backend oturum çerezleri ve POST isteklerinde `Origin` kontrolü yapar (`FRONTEND_ORIGIN=http://localhost:5173`). `127.0.0.1` farklı kaynak sayıldığı için giriş/kayıt istekleri `403 BAD_ORIGIN` döner.
-- **Yalnızca yerel erişim:** `docker-compose.yml` portları güvenlik gereği yalnızca bu bilgisayara (`127.0.0.1`) açıktır. Telefondan veya yerel ağdan denemek gerekirse `docker-compose.yml` içindeki port satırlarından `127.0.0.1:` önekini geçici olarak kaldırın (giriş için `.env` içindeki `FRONTEND_ORIGIN` değerini de bilgisayarın IP adresiyle güncelleyin).
+- **Yalnızca yerel erişim:** `docker-compose.yml` portları güvenlik gereği yalnızca bu bilgisayara (`127.0.0.1`) açıktır. Telefondan veya yerel ağdan denemek gerekirse `127.0.0.1:` önekini yalnızca `frontend` (`5173`) — doğrudan API/`/docs` erişimi gerekirse `backend` (`8000`) — portundan geçici olarak kaldırın; `db` (`5432`) portundan asla kaldırmayın. Arayüz tüm API isteklerini Vite proxy (`/api`) üzerinden backend'e ilettiği için telefondan erişimde ayrıca backend adresi ayarlamak gerekmez; giriş için `.env` içinde `FRONTEND_ORIGIN=http://<bilgisayarın-IP'si>:5173` yapıp backend'i yeniden başlatmanız yeterlidir.
 - **`SECRET_KEY`:** En az 32 karakter olmalıdır. `.env.example` içindeki örnek değerle uygulama yerelde açılışta uyarı vererek çalışır; yayın ortamında mutlaka rastgele bir değerle değiştirin.
-- Durdurmak için `Ctrl + C` veya `docker compose down` kullanın.
+- Durdurmak için `Ctrl + C` veya `docker compose down` kullanın (`-v` eklemeyin; `docker compose down -v` veritabanı verilerini siler).
 
 ## Veri kaynağı modları (`MARKET_SOURCE`)
 
@@ -56,7 +56,12 @@ Arayüzde **REPLAY** bandı görünür ve emirler kayıtlı fiyat akışıyla ç
 docker compose exec backend python -m app.seed_demo
 ```
 
-- Varsayılan hesap: `demo@example.com` / `DemoSifre2026` (`DEMO_EMAIL` ve `DEMO_PASSWORD` ile değiştirilebilir).
+- Varsayılan hesap: `demo@example.com` / `DemoSifre2026`. Değiştirmek için ortam değişkenlerini `-e` ile konteynere geçin:
+
+```bash
+docker compose exec -e DEMO_EMAIL=... -e DEMO_PASSWORD=... backend python -m app.seed_demo
+```
+
 - Komutu tekrar çalıştırmak yeni işlem açmaz.
 
 Hesap bakiyeleri ile işlem defterinin tutarlılığını doğrulamak (mutabakat) için:
@@ -68,6 +73,8 @@ docker compose exec backend python -m app.reconcile
 Beklenen sonuç `0` tutarsızlıktır.
 
 ## Testler
+
+> **Not:** Aşağıdaki her komut bloğu proje kök dizininden çalıştırılır (aynı terminalde bir sonraki bloğa geçerken önce `cd ..` ile proje köküne dönün).
 
 ### Backend
 
@@ -121,7 +128,7 @@ Gerçek sunucu akışı, backend `8000` portunda çalışıyorsa koşar.
 | `127.0.0.1` ile açınca `403 BAD_ORIGIN` | Backend çerez ve `Origin` kontrolü yapar; `127.0.0.1` farklı kaynak sayılır. Siteyi `http://localhost:5173` üzerinden açın. |
 | Windows'ta CRLF / `\r` / `bad interpreter` | Komutları **Git Bash** ile çalıştırın. Satır sonları CRLF'e döndüyse (repo `.gitattributes` ile LF'e zorlar) repoyu yeniden klonlayın. |
 | `docker compose down -v` sonrası veriler kayboldu | `-v` bayrağı PostgreSQL veri hacmini (`pgdata`) siler. Konteynerleri durdurmak için yalnızca `docker compose down` kullanın. |
-| Canlı modda fiyat gelmiyor, emirler `QUOTE_STALE` | Antivirüs HTTPS taraması (ör. Avast Web Shield) Binance bağlantısını keser. `binance.vision` için istisna ekleyin ya da HTTPS taramasını kapatın. Kontrol: `docker run --rm python:3.12-slim python -c "import urllib.request;print(urllib.request.urlopen('https://data-api.binance.vision/api/v3/ping').status)"` (`200` dönmelidir). |
+| Canlı modda fiyat gelmiyor, emirler `QUOTE_STALE` | Antivirüs HTTPS taraması (ör. Avast Web Shield) Binance bağlantısını kesebilir. Yalnızca `data-api.binance.vision` ve `data-stream.binance.vision` alan adları için istisna ekleyin ya da `.env` içinde `MARKET_SOURCE=replay` ile internetsiz moda geçin. Kontrol: `docker compose exec backend python -c "import urllib.request; print(urllib.request.urlopen('https://data-api.binance.vision/api/v3/ping').status)"` (`200` dönmelidir). |
 | Açılışta `SECRET_KEY` uyarısı | `SECRET_KEY` en az 32 karakter olmalıdır. `.env.example`'daki örnek değerle uygulama yerelde çalışır ama uyarı verir; yayında rastgele bir değerle değiştirin. |
 | Backend açılmıyor (`MARKET_SOURCE` hatası) | `MARKET_SOURCE` yalnızca `live`, `replay` veya `random` olabilir. `.env` dosyasındaki değeri düzeltin. |
 
