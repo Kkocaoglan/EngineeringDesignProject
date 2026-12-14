@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import Decimal from "decimal.js";
 import { useLanguage } from "../context/languageContextDef";
+import { calcTradeTotal } from "../utils/format";
 
 const API_BASE = "/api";
 const PAGE_LIMIT = 50;
@@ -71,9 +72,7 @@ function formatDate(iso: string) {
 
 // Alışta tutar + komisyon, satışta tutar - komisyon (emir önizlemesiyle aynı mantık)
 function totalOf(t: Trade) {
-  const n = new Decimal(t.notional);
-  const f = new Decimal(t.fee);
-  return t.side === "BUY" ? n.plus(f) : n.minus(f);
+  return calcTradeTotal(t.side, t.notional, t.fee);
 }
 
 function safe(fn: () => string, fallback: string) {

@@ -49,6 +49,7 @@ class RateLimiter:
 
 
 _settings = get_settings()
-# Giriş: e-posta başına dakikada 5 deneme · Emir: hesap başına saniyede 5 istek
+# Giriş: e-posta başına 5/dk · Kayıt: genel 20/dk · Emir: hesap başına 5/sn
 login_limiter = RateLimiter(_settings.login_attempts_per_minute, 60.0)
+register_limiter = RateLimiter(_settings.registrations_per_minute, 60.0)
 order_limiter = RateLimiter(_settings.orders_per_second, 1.0)
