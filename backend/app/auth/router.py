@@ -1,6 +1,7 @@
 """Kayıt, giriş, çıkış ve /me (K1 · Hafta 1 · görev 1.4)."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
@@ -15,10 +16,12 @@ from app.config import get_settings
 from app.db import get_session
 from app.errors import AppError
 from app.models import Account, CashEntry, User
-from app.ratelimit import login_limiter
+from app.ratelimit import login_limiter, register_limiter
 
 router = APIRouter(tags=["auth"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+# Argon2id varsayılan executor'ı (DNS/ağ çağrılarıyla paylaşılan) doldurmasın diye ayrı havuz.
+_argon2_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="argon2")
 
 
 def _normalize(email: str) -> str:
@@ -27,10 +30,14 @@ def _normalize(email: str) -> str:
 
 @router.post("/auth/register", status_code=status.HTTP_201_CREATED, response_model=UserOut)
 async def register(body: Credentials, session: SessionDep) -> UserOut:
+    # Genel kayıt hız sınırı: aşılırsa Argon2 çalıştırmadan 429 döndürür.
+    register_limiter.hit("global")
     settings = get_settings()
     email = _normalize(body.email)
-    # Argon2id CPU-yoğun; event loop ve transaction'ı bloklamamak için thread'de hesaplanır.
-    password_hash = await asyncio.to_thread(hash_password, body.password)
+    # Argon2id CPU-yoğun; event loop ve varsayılan havuzu bloklamamak için ayrı havuzda çalışır.
+    password_hash = await asyncio.get_running_loop().run_in_executor(
+        _argon2_executor, hash_password, body.password
+    )
     try:
         # Kullanıcı + hesap + başlangıç bakiyesi TEK transaction: ya hepsi ya hiçbiri.
         async with session.begin():
@@ -56,7 +63,10 @@ async def login(body: LoginRequest, session: SessionDep, response: Response) -> 
         await session.execute(select(User).where(User.email == _normalize(body.email)))
     ).scalar_one_or_none()
     password_hash = user.password_hash if user else None
-    if not await asyncio.to_thread(verify_password, password_hash, body.password):
+    verified = await asyncio.get_running_loop().run_in_executor(
+        _argon2_executor, verify_password, password_hash, body.password
+    )
+    if not verified:
         raise AppError(401, "INVALID_CREDENTIALS", "E-posta veya şifre hatalı.")
     response.set_cookie(
         COOKIE_NAME,
