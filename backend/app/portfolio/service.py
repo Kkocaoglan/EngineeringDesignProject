@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import AppError
@@ -154,37 +155,54 @@ async def build_portfolio(
     quotes: QuoteSource,
     clock: Clock,
 ) -> PortfolioOut:
-    """Kullanıcının veritabanındaki nakit, gerçekleşmiş K/Z ve açık pozisyonlarını okuyup
-    güncel bid fiyatlarıyla değerler."""
-    account = (
-        await session.execute(select(Account).where(Account.user_id == user_id))
-    ).scalar_one()
-
-    realized_total = (
-        await session.execute(
-            select(func.coalesce(func.sum(Trade.realized_pnl), Decimal("0"))).where(
-                Trade.account_id == account.id
-            )
+    """Kullanıcının nakit, gerçekleşmiş K/Z ve açık pozisyonlarını TEK SQL sorgusunda
+    (READ COMMITTED altında dahi tek tutarlı anlık görüntüden) okuyup bid fiyatlarıyla değerler."""
+    acct_cte = (
+        select(Account.id.label("account_id"), Account.cash.label("cash"))
+        .where(Account.user_id == user_id)
+        .cte("acct")
+    )
+    realized_cte = (
+        select(
+            Trade.account_id.label("account_id"),
+            func.sum(Trade.realized_pnl).label("realized_total"),
         )
-    ).scalar_one()
-
-    pos_rows = (
-        await session.execute(
-            select(Position)
-            .where(Position.account_id == account.id, Position.quantity > 0)
-            .order_by(Position.symbol)
+        .where(Trade.account_id.in_(select(acct_cte.c.account_id)))
+        .group_by(Trade.account_id)
+        .cte("realized")
+    )
+    stmt = (
+        select(
+            acct_cte.c.cash,
+            func.coalesce(realized_cte.c.realized_total, Decimal("0")).label("realized_total"),
+            Position.symbol,
+            Position.quantity,
+            Position.cost_basis,
         )
-    ).scalars().all()
+        .select_from(acct_cte)
+        .outerjoin(realized_cte, realized_cte.c.account_id == acct_cte.c.account_id)
+        .outerjoin(
+            Position,
+            and_(Position.account_id == acct_cte.c.account_id, Position.quantity > 0),
+        )
+        .order_by(Position.symbol)
+    )
+    rows = (await session.execute(stmt)).all()
+    if not rows:
+        raise NoResultFound(f"user_id={user_id} için hesap bulunamadı.")
 
+    cash = rows[0].cash
+    realized_total = Decimal(str(rows[0].realized_total))
     inputs = [
         PositionInput(symbol=row.symbol, quantity=row.quantity, cost_basis=row.cost_basis)
-        for row in pos_rows
+        for row in rows
+        if row.symbol is not None
     ]
-    bids = {row.symbol: _resolve_bid(row.symbol, store, quotes) for row in pos_rows}
+    bids = {inp.symbol: _resolve_bid(inp.symbol, store, quotes) for inp in inputs}
 
     valuation = value_portfolio(
-        cash=account.cash,
-        realized_pnl=Decimal(str(realized_total)),
+        cash=cash,
+        realized_pnl=realized_total,
         positions=inputs,
         bids=bids,
         valued_at=clock.now(),
