@@ -179,7 +179,7 @@
           "expected_price": {
             "anyOf": [
               {
-                "pattern": "^\\d{1,20}(\\.\\d{1,18})?$",
+                "pattern": "^\\d{1,12}(\\.\\d{1,8})?$",
                 "type": "string"
               },
               {
@@ -189,7 +189,7 @@
             "title": "Expected Price"
           },
           "quantity": {
-            "pattern": "^\\d{1,20}(\\.\\d{1,18})?$",
+            "pattern": "^\\d{1,12}(\\.\\d{1,8})?$",
             "title": "Quantity",
             "type": "string"
           },
