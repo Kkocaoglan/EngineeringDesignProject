@@ -17,7 +17,7 @@ export class ApiError extends Error {
   }
 }
 
-const ERROR_MESSAGES: Record<string, string> = {
+export const ERROR_MESSAGES: Record<string, string> = {
   INVALID_CREDENTIALS: "E-posta veya şifre hatalı.",
   EMAIL_TAKEN: "Bu e-posta adresiyle kayıtlı bir hesap zaten var.",
   NOT_AUTHENTICATED: "Oturum süreniz dolmuş veya giriş yapmadınız.",

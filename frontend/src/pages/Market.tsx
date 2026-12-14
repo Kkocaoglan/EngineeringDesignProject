@@ -3,18 +3,19 @@ import Decimal from "decimal.js";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/languageContextDef";
 import { useLiveStream } from "../hooks/useLiveStream";
+import { formatPrice as fmt } from "../utils/format";
+import {
+  STEP_SIZES,
+  calcPreview,
+  digitsOf,
+  formatOrderSuccess as successText,
+  getOrderErrorMessage,
+  type OrderOk,
+} from "../utils/orderPreview";
 
 /* ---------- Ayarlar ---------- */
 const ORDER_URL = "/api/orders";
-const COMMISSION_RATE = "0.001"; // yüzde 0,1 (sözleşme örneğiyle uyumlu)
 
-const STEP_SIZES: Record<string, string> = {
-  BTCUSDT: "0.00001",
-  ETHUSDT: "0.0001",
-  BNBUSDT: "0.001",
-  SOLUSDT: "0.001",
-  XRPUSDT: "0.1",
-};
 const NAMES: Record<string, string> = {
   BTCUSDT: "Bitcoin",
   ETHUSDT: "Ethereum",
@@ -22,79 +23,8 @@ const NAMES: Record<string, string> = {
   XRPUSDT: "XRP",
   SOLUSDT: "Solana",
 };
-// Fiyatın ekranda kaç basamakla gösterileceği (varsayılan 2)
-const PRICE_DIGITS: Record<string, number> = { XRPUSDT: 4 };
-const digitsOf = (symbol: string) => PRICE_DIGITS[symbol] ?? 2;
-
-const ERROR_MESSAGES: Record<string, string> = {
-  INSUFFICIENT_FUNDS: "Yetersiz bakiye.",
-  INSUFFICIENT_POSITION: "Elinde bu kadar coin yok.",
-  FILTER_VIOLATION: "Miktar veya tutar borsa kurallarına uymuyor.",
-  DEPTH_EXCEEDED: "Bu fiyattan bu kadar miktar alınamıyor, daha az dene.",
-  QUOTE_STALE: "Canlı fiyat alınamıyor, emirler geçici olarak kapalı.",
-  PRICE_MOVED: "Fiyat değişti. Önizlemeyi kontrol edip tekrar dene.",
-  IDEMPOTENCY_KEY_REUSED: "Bu emir zaten gönderildi.",
-  NOT_AUTHENTICATED: "Emir vermek için giriş yapmalısın.",
-  TOO_MANY_REQUESTS: "Çok hızlı emir veriyorsun, biraz bekle.",
-};
-
-/* ---------- Önizleme hesabı (decimal.js) ---------- */
-const floorToStep = (v: Decimal, step: Decimal) => v.div(step).floor().mul(step);
-
-function calcPreview(
-  side: "BUY" | "SELL",
-  price: string,
-  quantity: string,
-  stepSize: string,
-  cash: string | null
-) {
-  try {
-    const p = new Decimal(price);
-    const rawQty = new Decimal(quantity);
-    const step = new Decimal(stepSize);
-    const rate = new Decimal(COMMISSION_RATE);
-    if (p.lte(0) || rawQty.lte(0) || step.lte(0)) return null;
-
-    const qty = floorToStep(rawQty, step);
-    const notional = p.mul(qty);
-    const fee = notional.mul(rate);
-    const total = side === "BUY" ? notional.plus(fee) : notional.minus(fee);
-
-    // Bakiye kontrolü sadece alışta (satışta backend kontrol ediyor)
-    let remaining: Decimal | null = null;
-    let maxQty: Decimal | null = null;
-    let insufficient = false;
-    if (side === "BUY" && cash !== null) {
-      const balance = new Decimal(cash);
-      remaining = balance.minus(total);
-      maxQty = floorToStep(balance.div(p.mul(rate.plus(1))), step);
-      insufficient = total.gt(balance);
-    }
-
-    return {
-      qty,
-      tooSmall: qty.lte(0),
-      rounded: !qty.eq(rawQty),
-      fee,
-      total,
-      remaining,
-      maxQty,
-      insufficient,
-      dec: step.decimalPlaces(),
-    };
-  } catch {
-    return null;
-  }
-}
 
 /* ---------- Emir gönderme ---------- */
-type OrderOk = {
-  symbol: string;
-  quantity: string;
-  fill_price: string;
-  fee: string;
-  cash_after: string;
-};
 type SubmitResult =
   | { ok: true; data: OrderOk }
   | { ok: false; code: string; message: string };
@@ -119,7 +49,7 @@ async function submitOrder(body: object, key: string, onChecking: () => void): P
       if (res.status < 500) {
         // 4xx kesin sonuçtur, tekrar denenmez
         const code = (data as { error?: { code?: string } } | null)?.error?.code ?? "UNKNOWN";
-        return { ok: false, code, message: ERROR_MESSAGES[code] ?? "Emir reddedildi." };
+        return { ok: false, code, message: getOrderErrorMessage(code) };
       }
       // 5xx: aşağıda aynı anahtarla tekrar denenir
     } catch {
@@ -138,14 +68,6 @@ async function submitOrder(body: object, key: string, onChecking: () => void): P
   };
 }
 
-function successText(d: OrderOk) {
-  try {
-    return `Emir gerçekleşti: ${new Decimal(d.quantity).toFixed()} ${d.symbol} @ ${new Decimal(d.fill_price).toFixed(2)} USDT · komisyon ${new Decimal(d.fee).toFixed()} USDT · kalan bakiye ${new Decimal(d.cash_after).toFixed(2)} USDT`;
-  } catch {
-    return "Emir gerçekleşti.";
-  }
-}
-
 /* ---------- Market sayfası ---------- */
 type MarketRow = {
   symbol: string;
@@ -156,10 +78,6 @@ type MarketRow = {
   tradeable: boolean;
 };
 type Coin = MarketRow & { dir: "up" | "down" | null; tick: number };
-
-function fmt(value: string | null, digits = 2) {
-  return value === null ? "—" : new Decimal(value).toFixed(digits);
-}
 
 export default function Market() {
   const { user, refreshMe } = useAuth();
@@ -319,8 +237,8 @@ export default function Market() {
             <thead>
               <tr>
                 <th>Coin</th>
-                <th>{en ? "Bid (Buy)" : "Alış (bid)"}</th>
-                <th>{en ? "Ask (Sell)" : "Satış (ask)"}</th>
+                <th>{en ? "Buy (ask)" : "Alış (ask)"}</th>
+                <th>{en ? "Sell (bid)" : "Satış (bid)"}</th>
                 <th>Spread</th>
                 <th>{en ? "Last update" : "Son güncelleme"}</th>
               </tr>
@@ -355,8 +273,8 @@ export default function Market() {
                         <span className="market-row-closed">{en ? "Trading closed" : "İşleme kapalı"}</span>
                       ) : null}
                     </td>
-                    <td key={`bid-${coin.tick}`} className={effect}>{fmt(coin.bid, d)}</td>
                     <td key={`ask-${coin.tick}`} className={effect}>{fmt(coin.ask, d)}</td>
+                    <td key={`bid-${coin.tick}`} className={effect}>{fmt(coin.bid, d)}</td>
                     <td>{fmt(coin.spread, 6)}</td>
                     <td>
                       {seconds === null ? "—" : en ? `${seconds}s ago` : `${seconds} sn önce`}
