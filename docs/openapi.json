@@ -951,6 +951,18 @@
       "get": {
         "description": "Sistem hazırlık kontrolü: veritabanı + piyasa durumu. DB erişilemezse 503 döner.",
         "operationId": "ready_ready_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "timeout",
+            "required": false,
+            "schema": {
+              "default": 2.0,
+              "title": "Timeout",
+              "type": "number"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -961,6 +973,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyOut"
+                }
+              }
+            },
+            "description": "Veritabanı erişilemez"
           }
         },
         "summary": "Ready",

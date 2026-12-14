@@ -1,5 +1,7 @@
 """GET /ready hazırlık kontrolü testleri (K3 · görev 3.13 / Kapı 3)."""
 
+import asyncio
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -84,3 +86,20 @@ async def test_ready_returns_503_when_db_is_unavailable():
         assert resp.json() == {"db": "down", "market": "HEALTHY", "symbols_open": 1}
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_check_db_ready_times_out_and_logs_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """DB yanıt vermezse check_db_ready zaman aşımında False döner ve uyarı loglar."""
+
+    async def hanging_ping() -> None:
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr("app.main._ping_db", hanging_ping)
+    with caplog.at_level(logging.WARNING, logger="app.ready"):
+        ok = await check_db_ready(timeout=0.05)
+
+    assert ok is False
+    assert any("/ready veritabanı kontrolü başarısız" in r.message for r in caplog.records)

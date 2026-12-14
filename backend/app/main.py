@@ -107,19 +107,28 @@ app.include_router(portfolio_router)
 app.include_router(stream_router)
 
 
+_ready_log = logging.getLogger("app.ready")
+DB_READY_TIMEOUT = 2.0
+
+
 class ReadyOut(BaseModel):
     db: Literal["ok", "down"]
     market: Literal["HEALTHY", "DOWN"]
     symbols_open: int
 
 
-async def check_db_ready() -> bool:
-    """Veritabanı bağlantısının çalıştığını SELECT 1 ile doğrular."""
+async def _ping_db() -> None:
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT 1"))
+
+
+async def check_db_ready(timeout: float = DB_READY_TIMEOUT) -> bool:
+    """Veritabanı bağlantısının çalıştığını SELECT 1 (varsayılan 2 sn sınırıyla) ile doğrular."""
     try:
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
+        await asyncio.wait_for(_ping_db(), timeout=timeout)
         return True
-    except Exception:
+    except Exception as exc:
+        _ready_log.warning("/ready veritabanı kontrolü başarısız: %r", exc)
         return False
 
 
@@ -132,7 +141,12 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/ready", tags=["system"], response_model=ReadyOut)
+@app.get(
+    "/ready",
+    tags=["system"],
+    response_model=ReadyOut,
+    responses={503: {"model": ReadyOut, "description": "Veritabanı erişilemez"}},
+)
 async def ready(
     response: Response,
     db_ok: Annotated[bool, Depends(check_db_ready)],
