@@ -184,6 +184,15 @@ class ReplayProvider:
                         diff = (rec_dt - prev_dt).total_seconds() / self._speed
                         if diff > 0.0:
                             await asyncio.sleep(min(diff, 5.0))
+                            if not self._use_file_timestamp:
+                                quote = Quote(
+                                    symbol=quote.symbol,
+                                    bid=quote.bid,
+                                    ask=quote.ask,
+                                    bid_qty=quote.bid_qty,
+                                    ask_qty=quote.ask_qty,
+                                    received_at=self._clock.now(),
+                                )
 
                     prev_dt = rec_dt
                     self._store.update(quote)
