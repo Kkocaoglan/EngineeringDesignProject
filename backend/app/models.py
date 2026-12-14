@@ -123,6 +123,7 @@ class Trade(Base):
         CheckConstraint("side IN ('BUY', 'SELL')", name="ck_trades_side"),
         CheckConstraint("quantity > 0 AND price > 0", name="ck_trades_positive"),
         CheckConstraint("fee >= 0 AND fee_rate >= 0", name="ck_trades_fee_nonneg"),
+        CheckConstraint("source IN ('live', 'replay', 'random')", name="ck_trades_source"),
         Index("ix_trades_account_created", "account_id", "created_at", "id"),
     )
 
@@ -140,6 +141,7 @@ class Trade(Base):
     bid: Mapped[Decimal] = mapped_column(MONEY)
     ask: Mapped[Decimal] = mapped_column(MONEY)
     quote_received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source: Mapped[str] = mapped_column(String(10), server_default="live")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
