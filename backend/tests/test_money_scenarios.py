@@ -27,9 +27,7 @@ NOW = datetime(2026, 10, 18, 12, 0, 0, tzinfo=UTC)
 
 def _load_scenarios() -> list[dict[str, str]]:
     with SCENARIOS_CSV.open("r", encoding="utf-8", newline="") as fh:
-        rows = list(csv.DictReader(fh))
-    assert len(rows) == 10, f"Kapı 4 en az/tam 10 senaryo bekler, bulunan: {len(rows)}"
-    return rows
+        return list(csv.DictReader(fh))
 
 
 def _parse_positions(raw: str) -> list[dict[str, str]]:
@@ -64,6 +62,7 @@ def test_scenarios_csv_has_ten_distinct_scenarios():
 async def test_money_accuracy_scenario(row: dict[str, str], user_id, quotes):
     """CSV'deki her işlem adımını gerçek emir motorundan geçirir, portföy çıktısını
     elle hesaplanmış beklenen değerlerle birebir karşılaştırır ve mutabakatı denetler."""
+    actual_fees: list[str] = []
     for step in row["steps"].split("|"):
         symbol, side, qty, bid, ask = step.split(":")
         quotes.set(symbol, bid=bid, ask=ask)
@@ -74,7 +73,12 @@ async def test_money_accuracy_scenario(row: dict[str, str], user_id, quotes):
             quantity=Decimal(qty),
         )
         async with SessionLocal() as session:
-            await execute_order(session, user_id, req, quotes)
+            result = await execute_order(session, user_id, req, quotes)
+        actual_fees.append(result["fee"])
+
+    expected_fees_raw = row["expected_step_fees"].strip()
+    if expected_fees_raw:
+        assert actual_fees == expected_fees_raw.split("|")
 
     # Kırıntı (dust) veya kural ihlali beklenen ekstra adım varsa reddedildiğini doğrula
     rejected = row["expected_rejected_step"].strip()
