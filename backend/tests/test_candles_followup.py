@@ -1,7 +1,12 @@
 """Mum geçmişi devam testleri (K3 · Issue #72):
-1. BinanceKlineStream kopup yeniden bağlanınca arada kaçan dakikalar REST klines ile doldurulur.
-2. MARKET_SOURCE=replay ve random modlarında akan fiyatlardan 1m mum üretilir ve
-   GET /markets/{symbol}/candles boş olmayan mum listesi döner.
+1. BinanceKlineStream kopup yeniden bağlanınca arada kaçan dakikalar REST klines ile mevcut
+   geçmişi kırpmadan birleştirilerek doldurulur; ilk sağlıklı bağlantıda gereksiz REST yapılmaz.
+2. Backfill hatasında sağlıklı WebSocket akışı kopmaz; açılışta ağ yokken (ilk bağlantı hatası
+   veya boş store) ilk başarılı bağlantıda backfill tetiklenir.
+3. Dakika sınırı yarışında kuyrukta bekleyen eski dakikanın WS karesi REST'in kapanmış mumunu
+   ezmez.
+4. MARKET_SOURCE=replay ve random modlarında QuoteStore dinleyicisiyle 1m mumlar üretilir ve
+   dinleyici hataları QuoteStore.update() çağrısını kırmaz.
 """
 
 import asyncio
@@ -13,13 +18,13 @@ from decimal import Decimal
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
+from websockets.asyncio.client import connect as ws_connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from app.config import Settings
 from app.main import app
-from app.market.candles import BinanceKlineStream, CandleStore, get_candle_store
-from app.market.provider import get_quote_store
+from app.market.candles import BinanceKlineStream, Candle, CandleStore, get_candle_store
+from app.market.provider import QuoteStore, get_quote_store
 from app.market.random_walk import RandomWalkProvider
 from app.market.replay import ReplayProvider
 from app.orders.quotes import Quote
@@ -63,9 +68,9 @@ def _ws_kline(minute_offset: int, price: str, symbol: str = "BTCUSDT") -> str:
 
 
 @pytest.mark.asyncio
-async def test_kline_stream_backfills_missed_minutes_on_reconnect():
-    """Kopma sonrası yeniden bağlanmada REST klines (MockTransport) çağrılır ve kaçan
-    1., 2. ve 3. dakikalar doldurularak grafikte boşluk kalmaz."""
+async def test_kline_stream_backfills_on_reconnect_without_clipping_history():
+    """İlk bağlantıda REST çağrılmaz (rest_calls == 0); kopup yeniden bağlanınca tam 1 kez
+    REST çağrılır, eski geçmiş (ör. 100 dk önceki mum) kırpılmadan birleştirilir."""
     rest_calls = 0
     ws_connections = 0
     done = asyncio.Event()
@@ -74,7 +79,6 @@ async def test_kline_stream_backfills_missed_minutes_on_reconnect():
         nonlocal rest_calls
         rest_calls += 1
         assert request.url.path == "/api/v3/klines"
-        # Kaçan 0..3 dakikalarını REST üzerinden geri döndür
         rows = [
             _rest_row(0, "100000"),
             _rest_row(1, "100100"),
@@ -89,9 +93,177 @@ async def test_kline_stream_backfills_missed_minutes_on_reconnect():
         with suppress(ConnectionClosed):
             if ws_connections == 1:
                 await connection.send(_ws_kline(0, "100000"))
-                return  # Kopuş! (1, 2, 3. dakikalar WS'ten kaçıyor)
-            # 2. bağlantı: canlı 4. dakika gelir
+                return  # Kopuş! (1, 2, 3. dakikalar kaçıyor)
             await connection.send(_ws_kline(4, "100400"))
+            await done.wait()
+
+    # Önceden bellekte bulunan daha eski bir mum (-10 dk): yeniden bağlanınca silinmemeli
+    old_candle = Candle(
+        "BTCUSDT",
+        BASE_TIME - timedelta(minutes=10),
+        Decimal("99000"),
+        Decimal("99100"),
+        Decimal("98900"),
+        Decimal("99050"),
+    )
+    store = CandleStore(max_candles=500)
+    store.upsert(old_candle)
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(rest_handler)) as http_client,
+        serve(fake_binance, "127.0.0.1", 0) as server,
+    ):
+        port = server.sockets[0].getsockname()[1]
+        stream = BinanceKlineStream(
+            symbols=["BTCUSDT"],
+            ws_url=f"ws://127.0.0.1:{port}",
+            store=store,
+            http_client=http_client,
+            backfill_if_empty=True,
+        )
+        task = asyncio.create_task(stream.run_forever(base_delay=0.05, max_delay=0.1))
+        try:
+            for _ in range(100):
+                if len(store.get_candles("BTCUSDT", limit=10)) >= 6:
+                    break
+                await asyncio.sleep(0.02)
+            candles = store.get_candles("BTCUSDT", limit=10)
+            assert ws_connections == 2
+            assert rest_calls == 1  # İlk bağlantıda değil, sadece yeniden bağlanmada 1 kez
+            assert candles[0] == old_candle  # Eski geçmiş kırpılmadı
+            assert [c.open_time for c in candles[1:]] == [
+                BASE_TIME + timedelta(minutes=i) for i in range(5)
+            ]
+        finally:
+            done.set()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+
+@pytest.mark.asyncio
+async def test_backfill_error_does_not_drop_healthy_websocket():
+    """Backfill sırasında REST 503/hata verirse sağlıklı WebSocket akışı kopmadan devam eder."""
+    ws_connections = 0
+    done = asyncio.Event()
+
+    def failing_rest(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"msg": "unavailable"})
+
+    async def fake_binance(connection):
+        nonlocal ws_connections
+        ws_connections += 1
+        with suppress(ConnectionClosed):
+            if ws_connections == 1:
+                await connection.send(_ws_kline(0, "100000"))
+                return
+            await connection.send(_ws_kline(2, "100200"))
+            await done.wait()
+
+    store = CandleStore()
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(failing_rest)) as http_client,
+        serve(fake_binance, "127.0.0.1", 0) as server,
+    ):
+        port = server.sockets[0].getsockname()[1]
+        stream = BinanceKlineStream(
+            symbols=["BTCUSDT"],
+            ws_url=f"ws://127.0.0.1:{port}",
+            store=store,
+            http_client=http_client,
+        )
+        task = asyncio.create_task(stream.run_forever(base_delay=0.05, max_delay=0.1))
+        try:
+            for _ in range(100):
+                if len(store.get_candles("BTCUSDT", limit=10)) >= 2:
+                    break
+                await asyncio.sleep(0.02)
+            assert ws_connections == 2  # REST hatası yüzünden 3. bağlantıya düşmedi
+            assert stream.is_connected is True
+            assert [c.close for c in store.get_candles("BTCUSDT", limit=10)] == [
+                Decimal("100000"),
+                Decimal("100200"),
+            ]
+        finally:
+            done.set()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+
+@pytest.mark.asyncio
+async def test_startup_offline_triggers_backfill_on_first_successful_connect():
+    """Açılışta ilk bağlantı denemesi başarısız olursa veya store boşsa, ilk başarılı bağlantıda
+    REST backfill otomatik çalışır."""
+    rest_calls = 0
+    connect_attempts = 0
+    done = asyncio.Event()
+
+    def rest_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal rest_calls
+        rest_calls += 1
+        return httpx.Response(200, json=[_rest_row(0, "100000"), _rest_row(1, "100100")])
+
+    def flaky_connect(url: str, **kwargs):
+        nonlocal connect_attempts
+        connect_attempts += 1
+        if connect_attempts == 1:
+            raise ConnectionRefusedError("Açılışta ağ yok")
+        return ws_connect(url, **kwargs)
+
+    async def fake_binance(connection):
+        with suppress(ConnectionClosed):
+            await connection.send(_ws_kline(2, "100200"))
+            await done.wait()
+
+    store = CandleStore()
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(rest_handler)) as http_client,
+        serve(fake_binance, "127.0.0.1", 0) as server,
+    ):
+        port = server.sockets[0].getsockname()[1]
+        stream = BinanceKlineStream(
+            symbols=["BTCUSDT"],
+            ws_url=f"ws://127.0.0.1:{port}",
+            store=store,
+            connect=flaky_connect,
+            http_client=http_client,
+            backfill_if_empty=True,
+        )
+        task = asyncio.create_task(stream.run_forever(base_delay=0.02, max_delay=0.05))
+        try:
+            for _ in range(100):
+                if len(store.get_candles("BTCUSDT", limit=10)) >= 3:
+                    break
+                await asyncio.sleep(0.02)
+            assert connect_attempts == 2
+            assert rest_calls == 1
+            assert [c.close for c in store.get_candles("BTCUSDT", limit=10)] == [
+                Decimal("100000"),
+                Decimal("100100"),
+                Decimal("100200"),
+            ]
+        finally:
+            done.set()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+
+@pytest.mark.asyncio
+async def test_minute_boundary_race_stale_ws_frame_does_not_overwrite_rest_backfill():
+    """Backfill sürerken kuyrukta kalan daha eski bir dakikanın WS karesi, REST'ten gelen
+    kapanmış mumu ezemez; güncel/yeni dakikaların WS kareleri ise normal günceller."""
+    done = asyncio.Event()
+
+    def rest_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[_rest_row(0, "100050"), _rest_row(1, "100100")])
+
+    async def fake_binance(connection):
+        with suppress(ConnectionClosed):
+            # Kuyruğa düşen eski 0. dakika karesi (99999) + yeni 1. dakika karesi (100150)
+            await connection.send(_ws_kline(0, "99999"))
+            await connection.send(_ws_kline(1, "100150"))
             await done.wait()
 
     store = CandleStore()
@@ -105,26 +277,18 @@ async def test_kline_stream_backfills_missed_minutes_on_reconnect():
             ws_url=f"ws://127.0.0.1:{port}",
             store=store,
             http_client=http_client,
+            backfill_if_empty=True,
         )
-        task = asyncio.create_task(stream.run_forever(base_delay=0.05, max_delay=0.1))
+        task = asyncio.create_task(stream.run())
         try:
             for _ in range(100):
-                if len(store.get_candles("BTCUSDT", limit=10)) >= 5:
+                candles = store.get_candles("BTCUSDT", limit=10)
+                if len(candles) == 2 and candles[1].close == Decimal("100150"):
                     break
                 await asyncio.sleep(0.02)
             candles = store.get_candles("BTCUSDT", limit=10)
-            assert ws_connections >= 2
-            assert rest_calls >= 1
-            assert [c.open_time for c in candles] == [
-                BASE_TIME + timedelta(minutes=i) for i in range(5)
-            ]
-            assert [c.close for c in candles] == [
-                Decimal("100000"),
-                Decimal("100100"),
-                Decimal("100200"),
-                Decimal("100300"),
-                Decimal("100400"),
-            ]
+            assert candles[0].close == Decimal("100050")  # Eski WS karesi (99999) ezemedi
+            assert candles[1].close == Decimal("100150")  # Güncel dakika normal güncellendi
         finally:
             done.set()
             task.cancel()
@@ -165,20 +329,24 @@ def test_candle_store_update_from_quote_aggregates_ohlc_per_minute():
     )
 
 
-@pytest.mark.asyncio
-async def test_replay_mode_populates_candles_endpoint(monkeypatch):
-    """MARKET_SOURCE=replay iken GET /markets/{symbol}/candles boş olmayan mum listesi döner."""
-    replay_settings = Settings(
-        database_url="postgresql+asyncpg://app:x@localhost:5432/none",
-        secret_key="test-secret-key-at-least-32-characters-long",
-        market_source="replay",
-    )
-    monkeypatch.setattr("app.config.get_settings", lambda: replay_settings)
+def test_quote_store_listener_error_does_not_break_update():
+    def bad_listener(_q: Quote) -> None:
+        raise RuntimeError("dinleyici arızası")
 
+    store = QuoteStore(on_update=bad_listener)
+    q = Quote("BTCUSDT", Decimal("100"), Decimal("101"), Decimal("5"), Decimal("5"), BASE_TIME)
+    store.update(q)  # hata fırlatmamalı, quote hafızaya yazılmalı
+    assert store.get("BTCUSDT") == q
+
+
+@pytest.mark.asyncio
+async def test_replay_mode_populates_candles_endpoint():
+    """Replay modunda bağlanan dinleyiciyle GET /markets/{symbol}/candles boş olmayan mum döner."""
     quote_store = get_quote_store()
     candle_store = get_candle_store()
     quote_store.clear()
     candle_store.clear()
+    quote_store.set_on_update(candle_store.update_from_quote)
     try:
         provider = ReplayProvider(
             symbols=["BTCUSDT", "ETHUSDT"],
@@ -196,24 +364,19 @@ async def test_replay_mode_populates_candles_endpoint(monkeypatch):
         assert Decimal(first["low"]) <= Decimal(first["open"]) <= Decimal(first["high"])
         assert Decimal(first["low"]) <= Decimal(first["close"]) <= Decimal(first["high"])
     finally:
+        quote_store.set_on_update(None)
         quote_store.clear()
         candle_store.clear()
 
 
 @pytest.mark.asyncio
-async def test_random_mode_populates_candles_endpoint(monkeypatch):
-    """MARKET_SOURCE=random iken akan rastgele adımlar da 1m mumları besler."""
-    random_settings = Settings(
-        database_url="postgresql+asyncpg://app:x@localhost:5432/none",
-        secret_key="test-secret-key-at-least-32-characters-long",
-        market_source="random",
-    )
-    monkeypatch.setattr("app.config.get_settings", lambda: random_settings)
-
+async def test_random_mode_populates_candles_endpoint():
+    """Random modunda bağlanan dinleyiciyle her adım 1m mumları besler."""
     quote_store = get_quote_store()
     candle_store = get_candle_store()
     quote_store.clear()
     candle_store.clear()
+    quote_store.set_on_update(candle_store.update_from_quote)
     clock = FakeClock(BASE_TIME)
     try:
         provider = RandomWalkProvider(
@@ -232,5 +395,6 @@ async def test_random_mode_populates_candles_endpoint(monkeypatch):
         rows = resp.json()
         assert len(rows) == 2
     finally:
+        quote_store.set_on_update(None)
         quote_store.clear()
         candle_store.clear()

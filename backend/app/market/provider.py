@@ -4,10 +4,13 @@ Binance adaptörü bu arayüzün arkasında durur; ileride REPLAY ve başka bors
 aynı arayüzü uygulayıp buraya takılacak. Quote tipi K1'in sözleşmesidir (app.orders.quotes).
 """
 
+import logging
 from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
 from app.orders.quotes import Quote
+
+logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -37,10 +40,17 @@ class QuoteStore:
         self._quotes: dict[str, Quote] = {}
         self._on_update = on_update
 
+    def set_on_update(self, callback: Callable[[Quote], None] | None) -> None:
+        """Opsiyonel fiyat dinleyicisini bağlar/kaldırır (ör. replay/random mum beslemesi)."""
+        self._on_update = callback
+
     def update(self, quote: Quote) -> None:
         self._quotes[quote.symbol] = quote
         if self._on_update is not None:
-            self._on_update(quote)
+            try:
+                self._on_update(quote)
+            except Exception as exc:
+                logger.warning("QuoteStore dinleyicisinde hata: %r", exc, exc_info=True)
 
     def get(self, symbol: str) -> Quote | None:
         return self._quotes.get(symbol)
@@ -52,16 +62,7 @@ class QuoteStore:
         self._quotes.clear()
 
 
-def _sync_offline_candles(quote: Quote) -> None:
-    """replay/random modlarında akan fiyatlardan 1m mumları günceller (Issue #72)."""
-    from app.config import get_settings
-    from app.market.candles import get_candle_store
-
-    if get_settings().market_source in ("replay", "random"):
-        get_candle_store().update_from_quote(quote)
-
-
-_default_store = QuoteStore(on_update=_sync_offline_candles)
+_default_store = QuoteStore()
 
 
 def get_quote_store() -> QuoteStore:

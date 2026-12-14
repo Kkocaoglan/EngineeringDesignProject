@@ -1,8 +1,10 @@
-"""Mum (kline) geçmişi ve canlı kline akışı (K3 · görev 3.10).
+"""Mum (kline) geçmişi ve canlı kline akışı (K3 · görev 3.10 & Issue #72).
 
 - Açılışta her sembol için Binance REST `/api/v3/klines` üzerinden son 300 dakikalık 1m mum çekilir.
 - Canlı akışta Binance combined WebSocket (`@kline_1m`) üzerinden açık mum güncellenir ve
   yeni dakika başladığında listeye eklenir.
+- Kopma sonrası yeniden bağlanmada (veya açılışta ağ yokken ilk bağlantıda) kaçan dakikalar
+  REST klines ile mevcut geçmişi kırpmadan birleştirilerek doldurulur.
 - Tüm OHLC fiyatları Decimal(str(...)) ile okunur; asla float kullanılmaz.
 - Tek süreçli mimari (uvicorn --workers 1) için bellek içi CandleStore yeterlidir; ek DB tablosu
   gerekmez.
@@ -12,7 +14,7 @@ import asyncio
 import json
 import logging
 import random
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -176,6 +178,22 @@ class CandleStore:
             by_time[candle.open_time] = candle
         self._candles[sym] = self._trim(by_time)
 
+    def merge_candles(self, symbol: str, candles: Iterable[Candle]) -> datetime | None:
+        """Gelen mumları mevcut geçmişi silmeden/kırpmadan birleştirir; en yeni open_time döner."""
+        incoming = list(candles)
+        if not incoming:
+            return None
+        sym = symbol.upper()
+        by_time = self._candles.setdefault(sym, {})
+        latest_open: datetime | None = None
+        for candle in incoming:
+            by_time[candle.open_time] = candle
+            if latest_open is None or candle.open_time > latest_open:
+                latest_open = candle.open_time
+        if len(by_time) > self._max_candles:
+            self._candles[sym] = self._trim(by_time)
+        return latest_open
+
     def upsert(self, candle: Candle) -> None:
         sym = candle.symbol.upper()
         by_time = self._candles.setdefault(sym, {})
@@ -218,6 +236,9 @@ class CandleStore:
         ordered = [by_time[t] for t in sorted(by_time.keys())]
         return ordered[-limit:]
 
+    def has_candles(self, symbol: str) -> bool:
+        return bool(self._candles.get(symbol.upper()))
+
     def clear(self) -> None:
         self._candles.clear()
 
@@ -247,10 +268,10 @@ async def sync_candles(
     store: CandleStore | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> int:
-    """Açılışta tüm semboller için 300 dakikalık 1m mum geçmişini yükler.
+    """Tüm semboller için 300 dakikalık 1m mum geçmişini yükleyip mevcut hafızayla birleştirir.
 
-    Binance'e ulaşılamazsa hata fırlatmaz; uygulama diğer verilerle devam eder.
-    Başarıyla yüklenen sembol sayısını döner.
+    Binance'e ulaşılamazsa hata fırlatmaz; mevcut geçmiş korunur ve uygulama devam eder.
+    Başarıyla güncellenen sembol sayısını döner.
     """
     settings = get_settings()
     target_symbols = [s.upper() for s in (symbols if symbols is not None else settings.symbol_list)]
@@ -263,9 +284,9 @@ async def sync_candles(
             logger.warning("%s mum geçmişi alınamadı: %r", sym, exc)
             return False
         if not candles:
-            logger.warning("%s için hiç geçerli mum dönmedi", sym)
+            logger.warning("%s için hiç geçerli mum dönmedi, mevcut geçmiş korundu", sym)
             return False
-        target_store.set_candles(sym, candles)
+        target_store.merge_candles(sym, candles)
         return True
 
     if client is None:
@@ -290,7 +311,7 @@ class BinanceKlineStream:
         store: CandleStore | None = None,
         connect: Callable[..., Any] = ws_connect,
         http_client: httpx.AsyncClient | None = None,
-        on_reconnect: Callable[[], Awaitable[Any]] | None = None,
+        backfill_if_empty: bool = False,
     ) -> None:
         settings = get_settings()
         self._symbols = [s.upper() for s in (symbols or settings.symbol_list)]
@@ -299,29 +320,55 @@ class BinanceKlineStream:
         self._store = store if store is not None else get_candle_store()
         self._connect = connect
         self._http_client = http_client
-        self._on_reconnect = on_reconnect
+        self._backfill_if_empty = backfill_if_empty
         self._connected = False
         self._connect_count = 0
+        self._had_connect_failure = False
 
     @property
     def is_connected(self) -> bool:
         return self._connected
 
-    async def _backfill_gap(self) -> None:
-        """Kopma sonrası yeniden bağlanınca arada kaçan dakikaları REST klines ile doldurur."""
-        if self._on_reconnect is not None:
-            await self._on_reconnect()
-            return
-        await sync_candles(
-            symbols=self._symbols,
-            limit=DEFAULT_CANDLE_LIMIT,
-            interval=self._interval,
-            store=self._store,
-            client=self._http_client,
-        )
+    def _should_backfill(self) -> bool:
+        if self._connect_count > 1 or self._had_connect_failure:
+            return True
+        if self._backfill_if_empty and any(
+            not self._store.has_candles(sym) for sym in self._symbols
+        ):
+            return True
+        return False
+
+    async def _backfill_gap(self) -> dict[str, datetime]:
+        """Kaçan dakikaları REST klines ile doldurur; hata olursa sağlıklı WS'yi koparmaz.
+
+        Sembol başına REST'ten dönen en son mumun `open_time` değerini döner; böylece kuyrukta
+        bekleyen daha eski bir dakikaya ait WS karesi kapanmış REST mumunu ezemez.
+        """
+        watermarks: dict[str, datetime] = {}
+        try:
+            await sync_candles(
+                symbols=self._symbols,
+                limit=DEFAULT_CANDLE_LIMIT,
+                interval=self._interval,
+                store=self._store,
+                client=self._http_client,
+            )
+            for sym in self._symbols:
+                latest = self._store.get_candles(sym, limit=1)
+                if latest:
+                    watermarks[sym] = latest[-1].open_time
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "Kline boşluk doldurma başarısız, sağlıklı WS akışı sürüyor: %r",
+                exc,
+                exc_info=True,
+            )
+        return watermarks
 
     async def run(self) -> None:
-        """Tek oturum: bağlan, yeniden bağlanmada boşluğu doldur ve kline mesajlarını dinle."""
+        """Tek oturum: bağlan, gerekirse boşluğu doldur ve kline mesajlarını dinle."""
         allowed = set(self._symbols)
         try:
             async with self._connect(
@@ -337,13 +384,22 @@ class BinanceKlineStream:
                     self._interval,
                     ", ".join(self._symbols),
                 )
-                if self._connect_count > 1:
-                    logger.info("Kline yeniden bağlandı, kaçan mumlar REST ile dolduruluyor...")
-                    await self._backfill_gap()
+                watermarks: dict[str, datetime] = {}
+                if self._should_backfill():
+                    logger.info("Kline geçmişi REST ile birleştirilerek dolduruluyor...")
+                    watermarks = await self._backfill_gap()
+                self._had_connect_failure = False
+
                 async for raw in websocket:
                     candle = parse_kline_message(raw, allowed=allowed, interval=self._interval)
-                    if candle is not None:
-                        self._store.upsert(candle)
+                    if candle is None:
+                        continue
+                    # Dakika sınırı yarışı: kuyrukta kalmış eski dakikanın karesi REST'in
+                    # kapanmış/kesin mumunu ezemez.
+                    min_open = watermarks.get(candle.symbol)
+                    if min_open is not None and candle.open_time < min_open:
+                        continue
+                    self._store.upsert(candle)
         finally:
             self._connected = False
 
@@ -364,6 +420,7 @@ class BinanceKlineStream:
                 self._connected = False
                 raise
             except Exception as exc:
+                self._had_connect_failure = True
                 logger.warning("Binance kline WebSocket hatası: %r", exc)
             finally:
                 self._connected = False
@@ -393,5 +450,8 @@ def get_candle_store() -> CandleStore:
 def get_kline_stream() -> BinanceKlineStream:
     global _global_kline_stream
     if _global_kline_stream is None:
-        _global_kline_stream = BinanceKlineStream(store=get_candle_store())
+        _global_kline_stream = BinanceKlineStream(
+            store=get_candle_store(),
+            backfill_if_empty=True,
+        )
     return _global_kline_stream
