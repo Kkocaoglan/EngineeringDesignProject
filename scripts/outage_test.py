@@ -17,12 +17,33 @@ Kullanım (proje kök dizininden, `docker compose up -d --build db backend` çal
 """
 
 import json
+import os
 import subprocess
 import sys
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 INTERNAL_NET = "edp_outage_internal_tmp"
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+def _read_env_setting(key: str, default: str) -> str:
+    env_val = os.environ.get(key, "").strip()
+    if env_val:
+        return env_val
+    env_file = ROOT_DIR / ".env"
+    if env_file.is_file():
+        for raw in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            if k.strip() == key:
+                val = v.strip().strip('"').strip("'")
+                if val:
+                    return val
+    return default
 
 
 def _run(cmd: list[str], check: bool = True) -> str:
@@ -66,6 +87,8 @@ def _probe_in_backend(code: str) -> dict:
 
 
 def _count_trades() -> int:
+    pg_user = _read_env_setting("POSTGRES_USER", "app")
+    pg_db = _read_env_setting("POSTGRES_DB", "portfolio")
     out = _run(
         [
             "docker",
@@ -75,9 +98,9 @@ def _count_trades() -> int:
             "db",
             "psql",
             "-U",
-            "app",
+            pg_user,
             "-d",
-            "portfolio",
+            pg_db,
             "-tA",
             "-c",
             "SELECT count(*) FROM trades;",
@@ -166,14 +189,14 @@ def main() -> int:
     # Böylece `docker network disconnect <default_net> <backend>` yalnızca Binance/internet
     # erişimini keser; backend <-> PostgreSQL bağlantısı kesintisiz kalır.
     _run(["docker", "network", "rm", INTERNAL_NET], check=False)
-    _run(["docker", "network", "create", "--internal", INTERNAL_NET])
     be_disconnected = False
     db_disconnected = False
     try:
+        _run(["docker", "network", "create", "--internal", INTERNAL_NET])
         _run(["docker", "network", "connect", "--alias", "db", INTERNAL_NET, db_cid])
         _run(["docker", "network", "connect", "--alias", "backend", INTERNAL_NET, be_cid])
-        _run(["docker", "network", "disconnect", default_net, db_cid])
         db_disconnected = True
+        _run(["docker", "network", "disconnect", default_net, db_cid])
         _run(["docker", "compose", "restart", "backend"])
 
         # Backend açılışını bekle (/health 200)
@@ -213,8 +236,8 @@ def main() -> int:
 
         # 2) Ağ kesintisi: docker network disconnect
         t_disconnect = time.monotonic()
-        _run(["docker", "network", "disconnect", default_net, be_cid])
         be_disconnected = True
+        _run(["docker", "network", "disconnect", default_net, be_cid])
         print("2) docker network disconnect uygulandı, emirlerin kapanması bekleniyor...")
 
         close_elapsed: float | None = None
