@@ -414,6 +414,10 @@
             "title": "Side",
             "type": "string"
           },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
           "symbol": {
             "title": "Symbol",
             "type": "string"
@@ -432,7 +436,8 @@
           "bid",
           "ask",
           "quote_received_at",
-          "created_at"
+          "created_at",
+          "source"
         ],
         "title": "TradeOut",
         "type": "object"

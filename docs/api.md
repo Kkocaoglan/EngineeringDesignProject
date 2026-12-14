@@ -52,8 +52,9 @@ Body: {"symbol":"BTCUSDT","side":"BUY","quantity":"0.01","expected_price":"10001
 
 GET /trades?limit=50&cursor=...   (en yeniden eskiye; limit 1–100)
 → 200 {"items":[{"id","order_id","symbol","side","quantity","price","notional","fee",
-                 "realized_pnl","bid","ask","quote_received_at","created_at"}],
+                 "realized_pnl","bid","ask","quote_received_at","created_at","source"}],
        "next_cursor":"..." | null}
+      source: live | replay | random; işlem anındaki MARKET_SOURCE.
 → 400 BAD_CURSOR · 401 NOT_AUTHENTICATED
 
 GET /trades/{trade_id}            (tek işlem; yukarıdaki items[] elemanıyla aynı biçim)
