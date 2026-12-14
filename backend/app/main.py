@@ -4,16 +4,18 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.auth.router import router as auth_router
 from app.config import get_settings
-from app.errors import AppError, app_error_handler
+from app.errors import AppError, app_error_handler, validation_error_handler
 from app.market.binance import get_binance_provider
 from app.market.candles import get_kline_stream, sync_candles
 from app.market.exchange_info import sync_assets
 from app.market.router import router as market_router
+from app.middleware import BodySizeLimitMiddleware
 from app.orders.router import router as orders_router
 from app.portfolio.router import router as portfolio_router
 from app.stream.router import router as stream_router
@@ -65,6 +67,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Sanal Portföy API", version="0.1.0", lifespan=lifespan)
 
+# Middleware sırası (dıştan içe): origin_check → CORSMiddleware → BodySizeLimitMiddleware.
+# Böylece 413 cevapları CORS başlığı alır, yabancı Origin'ler gövde okunmadan 403 döner.
+app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=settings.max_body_bytes)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
@@ -73,6 +78,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_exception_handler(AppError, app_error_handler)
+app.add_exception_handler(RequestValidationError, validation_error_handler)
 
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 

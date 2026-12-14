@@ -8,6 +8,9 @@ Kurallar:
 - Durum değiştiren isteklerde (POST/PUT/PATCH/DELETE) Origin başlığı uygulamanın kendi adresi
   değilse → 403 BAD_ORIGIN (CSRF koruması)
 - İstek sınırı aşılırsa → 429 TOO_MANY_REQUESTS + "Retry-After: <saniye>" başlığı
+- Doğrulama hatasında (eksik/geçersiz alan) → 422 VALIDATION_ERROR (alan adlarını ve nedeni
+  döner; gönderilen girdi değerlerini asla yansıtmaz)
+- İstek gövdesi sınırı (varsayılan 64 KiB, `MAX_BODY_BYTES`) aşılırsa → 413 PAYLOAD_TOO_LARGE
 
 ## Sistem
 GET /health → 200 {"status":"ok"}

@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     # İstek sınırları (IP'ye göre değil): giriş e-posta başına, emir hesap başına
     login_attempts_per_minute: int = 5
     orders_per_second: int = 5
+    max_body_bytes: int = 65536  # 64 KiB
 
     # Testlerde "null": her istek kendi bağlantısını açar (event loop sorunlarını önler)
     db_pool: str = "default"
