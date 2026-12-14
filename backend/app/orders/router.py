@@ -110,4 +110,5 @@ def _trade_out(t: Trade) -> TradeOut:
         quantity=fmt(t.quantity), price=fmt(t.price), notional=fmt(t.notional), fee=fmt(t.fee),
         realized_pnl=fmt(t.realized_pnl), bid=fmt(t.bid), ask=fmt(t.ask),
         quote_received_at=iso_utc(t.quote_received_at), created_at=iso_utc(t.created_at),
+        source=t.source,
     )

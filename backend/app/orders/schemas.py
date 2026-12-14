@@ -47,6 +47,7 @@ class TradeOut(BaseModel):
     ask: str
     quote_received_at: str
     created_at: str
+    source: str
 
 
 class TradePage(BaseModel):
