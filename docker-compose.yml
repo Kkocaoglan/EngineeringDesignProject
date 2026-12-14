@@ -1,4 +1,6 @@
-# Portlar sadece bu bilgisayardan erişilebilir; telefondan denemek gerekirse 127.0.0.1: ön eki geçici olarak kaldırılır.
+# Portlar sadece bu bilgisayardan erişilebilir; telefondan/yerel ağdan denemek için 127.0.0.1:
+# ön eki YALNIZCA frontend (5173) ve gerekirse backend (8000) satırlarından geçici olarak
+# kaldırılır; db (5432) satırından asla kaldırılmaz.
 services:
   db:
     image: postgres:16
@@ -33,6 +35,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+      start_period: 20s
 
   frontend:
     build: ./frontend
