@@ -3,8 +3,11 @@
 Kurallar:
 - Dakikada bir tüm hesapların toplam portföy değeri (equity) `portfolio_snapshots` tablosuna
   yazılır.
+- Hesap bakiyeleri ve açık pozisyonlar tek SQL sorgusunda (LEFT OUTER JOIN) okunarak
+  READ COMMITTED altında dahi yırtık okuma (torn read) engellenir.
 - Açık pozisyonu olan hesapta herhangi bir sembolün fiyatı bayatsa (`QuoteStale`), o hesap için
   o dakikanın kaydı atlanır; asla fiyat/değer uydurulmaz.
+- 7d (10 dk) ve 30d (1 saat) aralıklarında PostgreSQL `date_bin` ile seyreltme yapılır.
 - Tüm hesaplar Decimal ve app/money.py (q8, mul, fmt) üzerinden yapılır; asla float kullanılmaz.
 """
 
@@ -12,12 +15,12 @@ import asyncio
 import logging
 import uuid
 from collections import defaultdict
-from collections.abc import Callable
-from datetime import timedelta
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import SessionLocal
@@ -31,6 +34,7 @@ from app.portfolio.service import PositionInput, value_portfolio
 logger = logging.getLogger(__name__)
 
 DEFAULT_SNAPSHOT_INTERVAL_SECONDS = 60.0
+_BIN_ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
 
 HistoryRange = Literal["1h", "1d", "7d", "30d"]
 
@@ -41,6 +45,13 @@ RANGE_DELTAS: dict[HistoryRange, timedelta] = {
     "30d": timedelta(days=30),
 }
 
+BUCKET_INTERVALS: dict[HistoryRange, timedelta | None] = {
+    "1h": None,
+    "1d": None,
+    "7d": timedelta(minutes=10),
+    "30d": timedelta(hours=1),
+}
+
 
 async def take_portfolio_snapshots(
     session: AsyncSession,
@@ -49,26 +60,47 @@ async def take_portfolio_snapshots(
 ) -> int:
     """Tüm hesapların güncel portföy değerini (equity) hesaplayıp portfolio_snapshots'a yazar.
 
+    Hesap nakitleri ve açık pozisyonlar tek SQL SELECT sorgusuyla tutarlı anlık görüntüden okunur.
     Açık pozisyonlardan herhangi biri için taze fiyat yoksa (`QuoteStale`) o hesabın kaydı atlanır.
     Yazılan kayıt sayısını döner.
     """
     now = clock.now()
-    accounts = (await session.execute(select(Account))).scalars().all()
-    if not accounts:
+    stmt = (
+        select(
+            Account.id.label("account_id"),
+            Account.cash,
+            Position.symbol,
+            Position.quantity,
+            Position.cost_basis,
+        )
+        .outerjoin(
+            Position,
+            and_(Position.account_id == Account.id, Position.quantity > 0),
+        )
+        .order_by(Account.id, Position.symbol)
+    )
+    rows = (await session.execute(stmt)).all()
+    if not rows:
         return 0
 
-    pos_rows = (
-        await session.execute(select(Position).where(Position.quantity > 0))
-    ).scalars().all()
-    positions_by_account: dict[uuid.UUID, list[Position]] = defaultdict(list)
-    for row in pos_rows:
-        positions_by_account[row.account_id].append(row)
+    cash_by_account: dict[uuid.UUID, Decimal] = {}
+    positions_by_account: dict[uuid.UUID, list[PositionInput]] = defaultdict(list)
+    for row in rows:
+        cash_by_account[row.account_id] = row.cash
+        if row.symbol is not None:
+            positions_by_account[row.account_id].append(
+                PositionInput(
+                    symbol=row.symbol,
+                    quantity=row.quantity,
+                    cost_basis=row.cost_basis,
+                )
+            )
 
     written = 0
-    for account in accounts:
-        acct_positions = positions_by_account.get(account.id, [])
+    for account_id, cash in cash_by_account.items():
+        acct_positions = positions_by_account.get(account_id, [])
         if not acct_positions:
-            equity = q8(account.cash)
+            equity = q8(cash)
         else:
             bids: dict[str, Decimal] = {}
             stale = False
@@ -81,27 +113,19 @@ async def take_portfolio_snapshots(
             if stale:
                 logger.debug(
                     "Hesap %s için taze fiyat yok, dakikalık portföy kaydı atlandı.",
-                    account.id,
+                    account_id,
                 )
                 continue
-            inputs = [
-                PositionInput(
-                    symbol=pos.symbol,
-                    quantity=pos.quantity,
-                    cost_basis=pos.cost_basis,
-                )
-                for pos in acct_positions
-            ]
             valuation = value_portfolio(
-                cash=account.cash,
+                cash=cash,
                 realized_pnl=Decimal("0"),
-                positions=inputs,
+                positions=acct_positions,
                 bids=bids,
                 valued_at=now,
             )
             equity = valuation.equity
 
-        session.add(PortfolioSnapshot(account_id=account.id, equity=equity, taken_at=now))
+        session.add(PortfolioSnapshot(account_id=account_id, equity=equity, taken_at=now))
         written += 1
 
     if written > 0:
@@ -114,12 +138,13 @@ async def run_snapshot_loop(
     clock_factory: Callable[[], Clock] = SystemClock,
     session_factory=SessionLocal,
     interval_seconds: float = DEFAULT_SNAPSHOT_INTERVAL_SECONDS,
+    sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> None:
     """Her `interval_seconds` (varsayılan 60 sn) aralıkla portföy anlık görüntüsü kaydeder."""
     logger.info("Portföy anlık görüntü zamanlayıcısı başladı (aralık: %.1fs).", interval_seconds)
     try:
         while True:
-            await asyncio.sleep(interval_seconds)
+            await sleep_fn(interval_seconds)
             try:
                 async with session_factory() as session:
                     count = await take_portfolio_snapshots(
@@ -132,7 +157,9 @@ async def run_snapshot_loop(
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning("Portföy anlık görüntüsü alınırken hata: %r", exc)
+                logger.warning(
+                    "Portföy anlık görüntüsü alınırken hata: %r", exc, exc_info=True
+                )
     except asyncio.CancelledError:
         logger.info("Portföy anlık görüntü zamanlayıcısı durduruldu.")
         raise
@@ -144,23 +171,50 @@ async def get_portfolio_history(
     range_key: HistoryRange,
     clock: Clock,
 ) -> list[PortfolioHistoryPoint]:
-    """Kullanıcının belirtilen zaman aralığındaki portföy değeri geçmişini artan sırada döner."""
-    account = (
-        await session.execute(select(Account).where(Account.user_id == user_id))
+    """Kullanıcının belirtilen zaman aralığındaki portföy değeri geçmişini artan sırada döner.
+
+    Yalnızca `(taken_at, equity)` sütunları seçilir; `7d` (10 dk) ve `30d` (1 saat) için
+    PostgreSQL `date_bin` + `DISTINCT ON` ile her aralıktan en güncel nokta döndürülür.
+    """
+    account_id = (
+        await session.execute(select(Account.id).where(Account.user_id == user_id))
     ).scalar_one()
 
     since = clock.now() - RANGE_DELTAS[range_key]
-    rows = (
-        await session.execute(
-            select(PortfolioSnapshot)
+    bucket_interval = BUCKET_INTERVALS[range_key]
+
+    if bucket_interval is None:
+        stmt = (
+            select(PortfolioSnapshot.taken_at, PortfolioSnapshot.equity)
             .where(
-                PortfolioSnapshot.account_id == account.id,
+                PortfolioSnapshot.account_id == account_id,
                 PortfolioSnapshot.taken_at >= since,
             )
             .order_by(PortfolioSnapshot.taken_at.asc())
         )
-    ).scalars().all()
+    else:
+        bucket = func.date_bin(bucket_interval, PortfolioSnapshot.taken_at, _BIN_ORIGIN)
+        ranked = (
+            select(
+                PortfolioSnapshot.taken_at.label("taken_at"),
+                PortfolioSnapshot.equity.label("equity"),
+                func.row_number()
+                .over(partition_by=bucket, order_by=PortfolioSnapshot.taken_at.desc())
+                .label("rn"),
+            )
+            .where(
+                PortfolioSnapshot.account_id == account_id,
+                PortfolioSnapshot.taken_at >= since,
+            )
+            .subquery()
+        )
+        stmt = (
+            select(ranked.c.taken_at, ranked.c.equity)
+            .where(ranked.c.rn == 1)
+            .order_by(ranked.c.taken_at.asc())
+        )
 
+    rows = (await session.execute(stmt)).all()
     return [
         PortfolioHistoryPoint(
             taken_at=iso_utc(row.taken_at),

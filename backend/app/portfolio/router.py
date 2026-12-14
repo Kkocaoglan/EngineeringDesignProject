@@ -57,12 +57,12 @@ async def portfolio_history(
     user: UserDep,
     session: SessionDep,
     clock: ClockDep,
-    range: Annotated[HistoryRange, Query()] = "1d",
+    time_range: Annotated[HistoryRange, Query(alias="range")] = "1d",
 ) -> list[PortfolioHistoryPoint]:
     """Giriş yapmış kullanıcının seçilen aralıktaki portföy değeri geçmişini döner."""
     return await get_portfolio_history(
         session=session,
         user_id=user.id,
-        range_key=range,
+        range_key=time_range,
         clock=clock,
     )
