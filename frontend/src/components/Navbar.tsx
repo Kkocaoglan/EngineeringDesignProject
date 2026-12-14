@@ -102,19 +102,18 @@ export const Navbar: FC = () => {
               letterSpacing: "-0.02em",
             }}
           >
-            <span
+            <img
+              src="/logo.png"
+              alt=""
+              width={34}
+              height={34}
               style={{
-                background: "linear-gradient(135deg, #38bdf8, #0284c7)",
-                color: "#0b1120",
-                padding: "4px 9px",
                 borderRadius: "8px",
-                fontSize: "13px",
-                fontWeight: 800,
-                letterSpacing: "0.02em",
+                objectFit: "cover",
+                display: "block",
+                flexShrink: 0,
               }}
-            >
-              SP
-            </span>
+            />
             {en ? "Virtual Portfolio" : "Sanal Portföy"}
           </Link>
 

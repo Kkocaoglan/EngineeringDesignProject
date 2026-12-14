@@ -41,7 +41,11 @@ export default function Login() {
   return (
     <main className="login-page">
       <section className="login-card">
-        <div className="login-logo">SP</div>
+        <img
+          src="/logo.png"
+          alt={en ? "Virtual Portfolio logo" : "Sanal Portföy logosu"}
+          className="login-logo-img"
+        />
 
         <h1>{en ? "Virtual Portfolio" : "Sanal Portföy"}</h1>
         <p className="login-subtitle">
