@@ -13,7 +13,11 @@ MIN_SECRET_KEY_LENGTH = 32
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=("../.env", ".env"),
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
 
     database_url: str
     secret_key: str
@@ -63,7 +67,7 @@ class Settings(BaseSettings):
     @field_validator("secret_key")
     @classmethod
     def _validate_secret_key(cls, v: str) -> str:
-        if len(v) < MIN_SECRET_KEY_LENGTH:
+        if len(v.strip()) < MIN_SECRET_KEY_LENGTH:
             raise ValueError(f"SECRET_KEY en az {MIN_SECRET_KEY_LENGTH} karakter olmalı")
         return v
 
@@ -76,7 +80,7 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
-    if settings.secret_key == EXAMPLE_SECRET_KEY:
+    if settings.secret_key.strip() == EXAMPLE_SECRET_KEY:
         logging.getLogger("app.config").warning(
             "SECRET_KEY örnek değerde, yayında mutlaka değiştirin"
         )
