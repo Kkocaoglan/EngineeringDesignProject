@@ -603,4 +603,23 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
       "/history veri sonrası 375 px yatay taşma var"
     ).toBeLessThanOrEqual(historyAfterData.innerWidth);
   });
+
+  test("Akış 8 (#90): Piyasa tablosu Alış (ask) ve Satış (bid) sütunları doğru sırada", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+
+    const headers = page.locator(".market-table thead th");
+    await expect(headers.nth(1)).toHaveText("Alış (ask)");
+    await expect(headers.nth(2)).toHaveText("Satış (bid)");
+
+    const btcRowCells = page.locator(".market-table tbody tr").first().locator("td");
+    await expect(btcRowCells.nth(1)).toHaveText("100010.00");
+    await expect(btcRowCells.nth(2)).toHaveText("100000.00");
+  });
 });
