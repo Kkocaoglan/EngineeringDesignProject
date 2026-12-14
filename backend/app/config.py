@@ -1,9 +1,15 @@
 """Tüm ayarlar .env'den okunur. Kodun içine ayar gömülmez."""
 
+import logging
 from decimal import Decimal
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ALLOWED_MARKET_SOURCES = frozenset({"live", "replay", "random"})
+EXAMPLE_SECRET_KEY = "bunu-degistir-en-az-32-karakter-rastgele-deger"
+MIN_SECRET_KEY_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -31,6 +37,36 @@ class Settings(BaseSettings):
     # Testlerde "null": her istek kendi bağlantısını açar (event loop sorunlarını önler)
     db_pool: str = "default"
 
+    @field_validator("market_source")
+    @classmethod
+    def _validate_market_source(cls, v: str) -> str:
+        normalized = v.strip().lower()
+        if normalized not in ALLOWED_MARKET_SOURCES:
+            allowed = ", ".join(sorted(ALLOWED_MARKET_SOURCES))
+            raise ValueError(f"MARKET_SOURCE şunlardan biri olmalı: {allowed}")
+        return normalized
+
+    @field_validator("fee_rate", "price_tolerance")
+    @classmethod
+    def _validate_ratio(cls, v: Decimal) -> Decimal:
+        if not (Decimal("0") <= v < Decimal("1")):
+            raise ValueError("Değer 0 ile 1 arasında olmalı (0 dahil, 1 hariç)")
+        return v
+
+    @field_validator("quote_stale_seconds")
+    @classmethod
+    def _validate_quote_stale_seconds(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("QUOTE_STALE_SECONDS 0'dan büyük olmalı")
+        return v
+
+    @field_validator("secret_key")
+    @classmethod
+    def _validate_secret_key(cls, v: str) -> str:
+        if len(v) < MIN_SECRET_KEY_LENGTH:
+            raise ValueError(f"SECRET_KEY en az {MIN_SECRET_KEY_LENGTH} karakter olmalı")
+        return v
+
     @property
     def symbol_list(self) -> list[str]:
         """SYMBOLS=BTCUSDT,ETHUSDT → ["BTCUSDT", "ETHUSDT"]"""
@@ -39,4 +75,9 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    if settings.secret_key == EXAMPLE_SECRET_KEY:
+        logging.getLogger("app.config").warning(
+            "SECRET_KEY örnek değerde, yayında mutlaka değiştirin"
+        )
+    return settings
