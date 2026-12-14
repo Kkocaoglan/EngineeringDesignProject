@@ -4,7 +4,7 @@ import logging
 from decimal import Decimal
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ALLOWED_MARKET_SOURCES = frozenset({"live", "replay", "random"})
@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     login_attempts_per_minute: int = 5
     registrations_per_minute: int = 20
     orders_per_second: int = 5
+    max_body_bytes: int = Field(default=65536, gt=0)  # 64 KiB
 
     # Testlerde "null": her istek kendi bağlantısını açar (event loop sorunlarını önler)
     db_pool: str = "default"
