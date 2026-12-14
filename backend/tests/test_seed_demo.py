@@ -7,13 +7,14 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
+from app import seed_demo
 from app.db import engine
 from app.main import app
 from app.market.provider import QuoteStore, get_quote_store
 from app.orders.quotes import Quote, get_quote_source
 from app.ratelimit import order_limiter
 from app.reconcile import reconcile
-from app.seed_demo import DEFAULT_EMAIL, DEFAULT_PASSWORD, SeedError, seed
+from app.seed_demo import DEFAULT_API_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, SeedError, seed
 from tests.conftest import count_rows
 
 # Başlangıç 10000 USDT · 0.02 BTC @ 100010, 0.5 ETH @ 3001, 5 SOL @ 151, sat 0.01 BTC @ 100000
@@ -60,7 +61,7 @@ async def test_seed_demo_first_and_second_run_are_idempotent(demo_market):
         first = await seed(c1, DEFAULT_EMAIL, DEFAULT_PASSWORD, sleep=_no_sleep)
 
     assert first["email"] == DEFAULT_EMAIL
-    assert first["password"] == DEFAULT_PASSWORD
+    assert "password" not in first
     assert first["trade_count"] == 4
     assert len(first["orders"]) == 4
     assert Decimal(first["cash"]) == EXPECTED_CASH
@@ -162,3 +163,105 @@ async def test_seed_demo_fails_after_five_stale_attempts(demo_market):
 
     assert waited == [2.0, 2.0, 2.0, 2.0]
     assert (await count_rows())["trades"] == 0
+
+
+async def test_seed_demo_idempotent_across_email_casing(demo_market):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as c1:
+        first = await seed(c1, "  Demo@Example.com  ", DEFAULT_PASSWORD, sleep=_no_sleep)
+
+    assert first["email"] == "demo@example.com"
+    assert "password" not in first
+    assert first["trade_count"] == 4
+    assert (await count_rows())["trades"] == 4
+
+    async def _sleep_and_reset_limit(_seconds: float) -> None:
+        order_limiter.reset()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as c2:
+        second = await seed(c2, "demo@example.com", DEFAULT_PASSWORD, sleep=_sleep_and_reset_limit)
+
+    assert second["email"] == "demo@example.com"
+    assert second["trade_count"] == 4
+    assert second["orders"] == first["orders"]
+    assert (await count_rows())["trades"] == 4
+    assert (await count_rows())["orders"] == 4
+
+
+async def test_print_summary_hides_custom_password(capsys):
+    summary = {
+        "email": DEFAULT_EMAIL,
+        "cash": "6739.04430000",
+        "positions": [],
+        "trade_count": 4,
+    }
+
+    seed_demo._print_summary(summary, using_default_password=True)
+    default_out = capsys.readouterr().out
+    assert DEFAULT_PASSWORD in default_out
+    assert "(DEMO_PASSWORD ile verildi)" not in default_out
+
+    seed_demo._print_summary(summary, using_default_password=False)
+    custom_out = capsys.readouterr().out
+    assert DEFAULT_PASSWORD not in custom_out
+    assert "(DEMO_PASSWORD ile verildi)" in custom_out
+
+
+async def test_run_falls_back_to_defaults_on_empty_env_vars(monkeypatch, capsys):
+    monkeypatch.setenv("SEED_API_URL", "")
+    monkeypatch.setenv("DEMO_EMAIL", "")
+    monkeypatch.setenv("DEMO_PASSWORD", "")
+
+    captured: dict[str, str] = {}
+
+    async def _fake_seed(client, email, password):
+        captured["base_url"] = str(client.base_url).rstrip("/")
+        captured["email"] = email
+        captured["password"] = password
+        return {
+            "email": email,
+            "cash": "6739.04430000",
+            "positions": [],
+            "trade_count": 4,
+            "orders": [],
+        }
+
+    monkeypatch.setattr(seed_demo, "seed", _fake_seed)
+
+    code = await seed_demo._run()
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert captured == {
+        "base_url": DEFAULT_API_URL,
+        "email": DEFAULT_EMAIL,
+        "password": DEFAULT_PASSWORD,
+    }
+    assert DEFAULT_PASSWORD in out
+
+
+async def test_run_masks_custom_demo_password_in_output(monkeypatch, capsys):
+    secret = "CokGizliSifre2026"
+    monkeypatch.setenv("SEED_API_URL", "http://backend:8000/")
+    monkeypatch.setenv("DEMO_EMAIL", "Demo@Example.com")
+    monkeypatch.setenv("DEMO_PASSWORD", secret)
+
+    async def _fake_seed(client, email, password):
+        assert str(client.base_url).rstrip("/") == "http://backend:8000"
+        assert password == secret
+        return {
+            "email": email.strip().lower(),
+            "cash": "6739.04430000",
+            "positions": [],
+            "trade_count": 4,
+            "orders": [],
+        }
+
+    monkeypatch.setattr(seed_demo, "seed", _fake_seed)
+
+    code = await seed_demo._run()
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert secret not in out
+    assert DEFAULT_PASSWORD not in out
+    assert "(DEMO_PASSWORD ile verildi)" in out

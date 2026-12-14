@@ -39,8 +39,13 @@ class SeedError(RuntimeError):
     """Demo verisi hazırlanırken HTTP/iş kuralı hatası oluştuğunda fırlatılır."""
 
 
+def _normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
 def _idempotency_key(email: str, step: int) -> str:
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"seed-demo:{email}:{step}"))
+    normalized = _normalize_email(email)
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"seed-demo:{normalized}:{step}"))
 
 
 def _error_info(resp: httpx.Response) -> tuple[str, str]:
@@ -102,6 +107,7 @@ async def _ensure_logged_in(
     password: str,
     sleep: SleepFn,
 ) -> None:
+    email = _normalize_email(email)
     creds = {"email": email, "password": password}
     login_resp = await _post_auth(client, "/auth/login", creds, sleep)
     if login_resp.status_code == 200:
@@ -196,11 +202,12 @@ async def seed(
     sleep: SleepFn = asyncio.sleep,
 ) -> dict[str, Any]:
     """Demo hesabını oluşturur/giriş yapar, örnek emirleri gönderir ve özeti döner."""
-    await _ensure_logged_in(client, email, password, sleep)
+    normalized_email = _normalize_email(email)
+    await _ensure_logged_in(client, normalized_email, password, sleep)
 
     orders: list[dict[str, Any]] = []
     for step, (side, symbol, quantity) in enumerate(DEMO_ORDERS, start=1):
-        order = await _place_order(client, email, step, side, symbol, quantity, sleep)
+        order = await _place_order(client, normalized_email, step, side, symbol, quantity, sleep)
         orders.append(order)
 
     portfolio_resp = await client.get("/portfolio")
@@ -210,8 +217,7 @@ async def seed(
     trade_count = await _count_trades(client)
 
     return {
-        "email": email,
-        "password": password,
+        "email": normalized_email,
         "cash": portfolio["cash"],
         "positions": portfolio["positions"],
         "trade_count": trade_count,
@@ -219,9 +225,12 @@ async def seed(
     }
 
 
-def _print_summary(summary: dict[str, Any]) -> None:
+def _print_summary(summary: dict[str, Any], *, using_default_password: bool = True) -> None:
+    password_line = (
+        DEFAULT_PASSWORD if using_default_password else "(DEMO_PASSWORD ile verildi)"
+    )
     print(f"E-posta: {summary['email']}")
-    print(f"Şifre:   {summary['password']}")
+    print(f"Şifre:   {password_line}")
     print(f"Nakit:   {summary['cash']} USDT")
     positions = summary["positions"]
     if positions:
@@ -236,9 +245,9 @@ def _print_summary(summary: dict[str, Any]) -> None:
 
 
 async def _run() -> int:
-    api_url = os.environ.get("SEED_API_URL", DEFAULT_API_URL).rstrip("/")
-    email = os.environ.get("DEMO_EMAIL", DEFAULT_EMAIL)
-    password = os.environ.get("DEMO_PASSWORD", DEFAULT_PASSWORD)
+    api_url = (os.environ.get("SEED_API_URL") or "").strip().rstrip("/") or DEFAULT_API_URL
+    email = (os.environ.get("DEMO_EMAIL") or "").strip() or DEFAULT_EMAIL
+    password = os.environ.get("DEMO_PASSWORD") or DEFAULT_PASSWORD
 
     try:
         async with httpx.AsyncClient(base_url=api_url, timeout=15.0) as client:
@@ -250,7 +259,7 @@ async def _run() -> int:
         print(f"Hata: {exc}", file=sys.stderr)
         return 1
 
-    _print_summary(summary)
+    _print_summary(summary, using_default_password=password == DEFAULT_PASSWORD)
     return 0
 
 
