@@ -67,6 +67,22 @@ async def test_non_utf8_cursor_is_400(client, assets, market):
     assert r.json()["error"]["code"] == "BAD_CURSOR"
 
 
+async def test_trailing_junk_cursor_is_400(client, assets, market):
+    await login(client)
+    cursor = _b64(f"2026-01-01T00:00:00+00:00|{uuid.uuid4()}") + "!!!"
+    r = await client.get("/trades", params={"cursor": cursor})
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "BAD_CURSOR"
+
+
+async def test_offset_datetime_cursor_is_200(client, assets, market):
+    await login(client)
+    cursor = _b64(f"2026-01-01T00:00:00+03:00|{uuid.uuid4()}")
+    r = await client.get("/trades", params={"cursor": cursor})
+    assert r.status_code == 200
+    assert r.json() == {"items": [], "next_cursor": None}
+
+
 async def test_too_long_cursor_is_422(client, assets, market):
     await login(client)
     r = await client.get("/trades", params={"cursor": "a" * 201})
@@ -78,11 +94,14 @@ async def test_valid_cursor_pagination_still_works(client, assets, market):
     for qty in ("0.01", "0.02"):
         assert (await order(client, quantity=qty)).status_code == 201
 
-    page1 = (await client.get("/trades", params={"limit": 1})).json()
+    r1 = await client.get("/trades", params={"limit": 1})
+    assert r1.status_code == 200
+    page1 = r1.json()
     assert [t["quantity"] for t in page1["items"]] == ["0.02000000"]
     assert page1["next_cursor"]
 
-    page2 = (await client.get("/trades", params={"limit": 1,
-                                                 "cursor": page1["next_cursor"]})).json()
+    r2 = await client.get("/trades", params={"limit": 1, "cursor": page1["next_cursor"]})
+    assert r2.status_code == 200
+    page2 = r2.json()
     assert [t["quantity"] for t in page2["items"]] == ["0.01000000"]
     assert page2["next_cursor"] is None

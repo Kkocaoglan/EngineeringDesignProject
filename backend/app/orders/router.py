@@ -60,7 +60,7 @@ def _encode_cursor(trade: Trade) -> str:
 
 def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
     try:
-        raw = base64.urlsafe_b64decode(cursor.encode()).decode()
+        raw = base64.b64decode(cursor.encode("ascii"), altchars=b"-_", validate=True).decode()
         parts = raw.split("|")
         if len(parts) != 2:
             raise ValueError("imleç iki parçadan oluşmalı")
@@ -69,7 +69,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
             raise ValueError("imleç tarihi saat dilimli olmalı")
         return dt.astimezone(UTC), uuid.UUID(parts[1])
     except (ValueError, OverflowError) as exc:
-        # binascii.Error ve UnicodeDecodeError da ValueError alt sınıfıdır
+        # binascii.Error, UnicodeEncodeError ve UnicodeDecodeError da ValueError alt sınıfıdır
         raise AppError(400, "BAD_CURSOR", "Geçersiz sayfa imleci.") from exc
 
 

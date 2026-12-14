@@ -50,11 +50,11 @@ Body: {"symbol":"BTCUSDT","side":"BUY","quantity":"0.01","expected_price":"10001
 → 429 TOO_MANY_REQUESTS (hesap başına saniyede 5 emir)
       Reddedilen emirde veritabanında hiçbir şey değişmez.
 
-GET /trades?limit=50&cursor=...   (en yeniden eskiye; limit 1–100)
+GET /trades?limit=50&cursor=...   (en yeniden eskiye; limit 1–100; cursor en fazla 200 karakter)
 → 200 {"items":[{"id","order_id","symbol","side","quantity","price","notional","fee",
                  "realized_pnl","bid","ask","quote_received_at","created_at"}],
        "next_cursor":"..." | null}
-→ 400 BAD_CURSOR · 401 NOT_AUTHENTICATED
+→ 400 BAD_CURSOR · 401 NOT_AUTHENTICATED · 422 geçersiz limit veya >200 karakter cursor
 
 GET /trades/{trade_id}            (tek işlem; yukarıdaki items[] elemanıyla aynı biçim)
 → 200 {...} · 401 NOT_AUTHENTICATED
