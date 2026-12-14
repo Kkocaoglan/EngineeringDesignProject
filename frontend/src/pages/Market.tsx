@@ -319,8 +319,8 @@ export default function Market() {
             <thead>
               <tr>
                 <th>Coin</th>
-                <th>{en ? "Bid (Buy)" : "Alış (bid)"}</th>
-                <th>{en ? "Ask (Sell)" : "Satış (ask)"}</th>
+                <th>{en ? "Buy (ask)" : "Alış (ask)"}</th>
+                <th>{en ? "Sell (bid)" : "Satış (bid)"}</th>
                 <th>Spread</th>
                 <th>{en ? "Last update" : "Son güncelleme"}</th>
               </tr>
@@ -355,8 +355,8 @@ export default function Market() {
                         <span className="market-row-closed">{en ? "Trading closed" : "İşleme kapalı"}</span>
                       ) : null}
                     </td>
-                    <td key={`bid-${coin.tick}`} className={effect}>{fmt(coin.bid, d)}</td>
                     <td key={`ask-${coin.tick}`} className={effect}>{fmt(coin.ask, d)}</td>
+                    <td key={`bid-${coin.tick}`} className={effect}>{fmt(coin.bid, d)}</td>
                     <td>{fmt(coin.spread, 6)}</td>
                     <td>
                       {seconds === null ? "—" : en ? `${seconds}s ago` : `${seconds} sn önce`}
