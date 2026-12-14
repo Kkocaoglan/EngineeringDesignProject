@@ -184,7 +184,8 @@ async def _fill_order(session: AsyncSession, account: Account, req: OrderRequest
     trade = Trade(order_id=order.id, account_id=account.id, symbol=req.symbol, side=fill.side,
                   quantity=fill.quantity, price=fill.price, notional=fill.notional, fee=fill.fee,
                   fee_rate=fill.fee_rate, realized_pnl=after.realized_pnl, bid=quote.bid,
-                  ask=quote.ask, quote_received_at=quote.received_at)
+                  ask=quote.ask, quote_received_at=quote.received_at,
+                  source=settings.market_source)
     session.add(trade)
     await session.flush()
 
