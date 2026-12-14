@@ -1,16 +1,18 @@
 """ReplayProvider uçtan uca akış ve kesinti/toparlanma testleri (K3 · görev 3.12 / Kapı 3).
 
 Tamamı internetsiz çalışır:
-1. ReplayProvider'ın gerçek zamanlı oynatma döngüsünde dosya bitince başa sarması ve taze zaman
-   damgası üretmesi doğrulanır.
-2. Yerel sahte Binance WebSocket sunucusu üzerinden kesinti → emirlerin 409 QUOTE_STALE ile
-   kapanması (DB değişmeden) → yeniden bağlanma → emirlerin 201 ile tekrar açılması doğrulanır.
+1. ReplayProvider'ın gerçek zamanlı oynatma döngüsünde FakeClock + monkeypatch sleep ile uyku
+   sonrası güncel zaman damgası ürettiği ve dosya bitince başa sardığı doğrulanır.
+2. BinanceProvider'ın ping_interval/ping_timeout ile bağlandığı ve yarı-açık (sessiz) kopuşta
+   otomatik toparlandığı doğrulanır.
+3. Kesinti → emirlerin 409 QUOTE_STALE ile kapanması (DB değişmeden) → yeniden bağlanma →
+   emirlerin 201 ile tekrar açılması uçtan uca doğrulanır.
 """
 
 import asyncio
 import json
 import uuid
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,7 +23,7 @@ from websockets.exceptions import ConnectionClosed
 
 from app.config import Settings
 from app.main import app
-from app.market.binance import BinanceProvider
+from app.market.binance import PING_INTERVAL, PING_TIMEOUT, BinanceProvider
 from app.market.clock import SystemClock
 from app.market.guard import QuoteGuard
 from app.market.provider import QuoteStore
@@ -66,8 +68,11 @@ async def _place_buy(client, qty: str = "0.01"):
 
 
 @pytest.mark.asyncio
-async def test_replay_provider_loops_and_stamps_fresh_time_after_sleep(tmp_path: Path):
-    """Gerçek zamanlı replay uyku sonrasında güncel saati yazar ve dosya bitince başa sarar."""
+async def test_replay_provider_loops_and_stamps_fresh_time_after_sleep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """FakeClock + monkeypatched sleep: 4 sn uyku sonrasında bile received_at == clock.now()
+    (yaş 0.0 sn) olur; düzeltme olmasaydı yaş 4.0 sn çıkardı. Dosya bitince başa sarar."""
     fixture = tmp_path / "loop.jsonl"
     fixture.write_text(
         "\n".join(
@@ -87,7 +92,7 @@ async def test_replay_provider_loops_and_stamps_fresh_time_after_sleep(tmp_path:
                 ),
                 json.dumps(
                     {
-                        "received_at": "2026-10-18T12:00:00.050Z",
+                        "received_at": "2026-10-18T12:00:04.000Z",
                         "stream": "btcusdt@bookTicker",
                         "data": {
                             "s": "BTCUSDT",
@@ -104,6 +109,9 @@ async def test_replay_provider_loops_and_stamps_fresh_time_after_sleep(tmp_path:
         encoding="utf-8",
     )
 
+    clock = FakeClock(NOW)
+    stop_after = 3
+
     class RecordingStore(QuoteStore):
         def __init__(self) -> None:
             super().__init__()
@@ -113,9 +121,15 @@ async def test_replay_provider_loops_and_stamps_fresh_time_after_sleep(tmp_path:
             super().update(quote)
             age = (clock.now() - quote.received_at).total_seconds()
             self.history.append((str(quote.bid), age))
+            if len(self.history) >= stop_after:
+                raise asyncio.CancelledError()
+
+    async def fake_sleep(seconds: float) -> None:
+        clock.advance(seconds)
+
+    monkeypatch.setattr("app.market.replay.asyncio.sleep", fake_sleep)
 
     store = RecordingStore()
-    clock = SystemClock()
     provider = ReplayProvider(
         fixture_path=fixture,
         symbols=["BTCUSDT"],
@@ -125,20 +139,12 @@ async def test_replay_provider_loops_and_stamps_fresh_time_after_sleep(tmp_path:
         speed=1.0,
     )
 
-    task = asyncio.create_task(provider.run())
-    try:
-        for _ in range(50):
-            if len(store.history) >= 3:
-                break
-            await asyncio.sleep(0.02)
-        bids = [b for b, _ in store.history[:3]]
-        assert bids == ["100000.00", "100050.00", "100000.00"]
-        # Uyku sonrasında damgalandığı için her kaydın yazıldığı andaki yaşı neredeyse 0 sn
-        assert all(age < 0.05 for _, age in store.history[:3])
-    finally:
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+    with pytest.raises(asyncio.CancelledError):
+        await provider.run()
+
+    assert [b for b, _ in store.history] == ["100000.00", "100050.00", "100000.00"]
+    # 4 sn'lik uykudan hemen sonra damgalandığı için yaş tam 0.0 sn olmalı
+    assert [age for _, age in store.history] == [0.0, 0.0, 0.0]
 
 
 @pytest.mark.asyncio
@@ -147,8 +153,9 @@ async def test_replay_mode_end_to_end_order_and_replay_status(client, assets):
     await _login(client, "replay@example.com")
     clock = FakeClock(NOW)
     store = QuoteStore()
-    provider = ReplayProvider(symbols=["BTCUSDT", "ETHUSDT"], clock=clock, store=store)
-    provider._connected = True
+    provider = ReplayProvider(
+        symbols=["BTCUSDT", "ETHUSDT"], clock=clock, store=store, speed=100.0, loop_playback=True
+    )
     provider.load_snapshot()
     guard = QuoteGuard(
         store=store,
@@ -159,8 +166,16 @@ async def test_replay_mode_end_to_end_order_and_replay_status(client, assets):
         source="replay",
     )
 
+    prev_override = app.dependency_overrides.get(get_quote_source)
     app.dependency_overrides[get_quote_source] = lambda: guard
+    runner = asyncio.create_task(provider.run())
     try:
+        for _ in range(50):
+            if provider.is_connected:
+                break
+            await asyncio.sleep(0.01)
+        assert provider.is_connected is True
+
         resp = await _place_buy(client, "0.001")
         assert resp.status_code == 201
 
@@ -173,12 +188,74 @@ async def test_replay_mode_end_to_end_order_and_replay_status(client, assets):
         gen = generate_stream_events(
             settings=settings, store=store, provider=provider, clock=clock, interval_seconds=0
         )
-        status_chunk = await anext(gen)
-        status = json.loads(status_chunk.split("data: ")[1])
-        assert status == {"state": "HEALTHY", "source": "replay", "symbols_closed": []}
-        await gen.aclose()
+        try:
+            status_chunk = await anext(gen)
+            status = json.loads(status_chunk.split("data: ")[1])
+            assert status == {"state": "HEALTHY", "source": "replay", "symbols_closed": []}
+        finally:
+            await gen.aclose()
     finally:
-        app.dependency_overrides.pop(get_quote_source, None)
+        runner.cancel()
+        with suppress(asyncio.CancelledError):
+            await runner
+        if prev_override is None:
+            app.dependency_overrides.pop(get_quote_source, None)
+        else:
+            app.dependency_overrides[get_quote_source] = prev_override
+
+
+@pytest.mark.asyncio
+async def test_binance_provider_configures_ping_and_recovers_from_half_open_timeout():
+    """BinanceProvider ping_interval/ping_timeout parametrelerini geçirir ve yarı-açık
+    (keepalive timeout) kopuşu sonrası otomatik yeniden bağlanır."""
+    seen_kwargs: list[dict] = []
+    attempts = 0
+    recovered = asyncio.Event()
+
+    class SilentDropSocket:
+        def __init__(self, should_timeout: bool) -> None:
+            self._should_timeout = should_timeout
+            self._sent = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> str:
+            if not self._sent:
+                self._sent = True
+                return _ws_ticker("BTCUSDT", bid="100000.00", ask="100010.00")
+            if self._should_timeout:
+                raise TimeoutError("keepalive ping timeout")
+            recovered.set()
+            await asyncio.sleep(3600)
+            raise StopAsyncIteration
+
+    @asynccontextmanager
+    async def fake_connect(_url: str, **kwargs):
+        nonlocal attempts
+        seen_kwargs.append(kwargs)
+        attempts += 1
+        yield SilentDropSocket(should_timeout=(attempts == 1))
+
+    store = QuoteStore()
+    provider = BinanceProvider(
+        symbols=["BTCUSDT"],
+        ws_url="ws://127.0.0.1:9999",
+        clock=FakeClock(NOW),
+        store=store,
+        connect=fake_connect,
+    )
+    task = asyncio.create_task(provider.run_forever(base_delay=0.02, max_delay=0.05))
+    try:
+        await asyncio.wait_for(recovered.wait(), timeout=2.0)
+        assert attempts == 2
+        assert seen_kwargs[0]["ping_interval"] == PING_INTERVAL
+        assert seen_kwargs[0]["ping_timeout"] == PING_TIMEOUT
+        assert provider.is_connected is True
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
 
 @pytest.mark.asyncio
@@ -208,7 +285,6 @@ async def test_outage_closes_orders_and_reconnect_reopens_them(client, assets):
             if connection_count == 1:
                 await drop_event.wait()
                 return  # 1. bağlantı kopar
-            # 2. bağlantı toparlanma sonrası canlı kalır
             while True:
                 await asyncio.sleep(0.05)
                 await connection.send(_ws_ticker("BTCUSDT", bid="100020.00", ask="100030.00"))
@@ -230,10 +306,10 @@ async def test_outage_closes_orders_and_reconnect_reopens_them(client, assets):
             provider=provider,
             source="live",
         )
+        prev_override = app.dependency_overrides.get(get_quote_source)
         app.dependency_overrides[get_quote_source] = lambda: guard
         runner = asyncio.create_task(provider.run_forever(base_delay=0.05, max_delay=0.1))
         try:
-            # 1) İlk bağlantıyı bekle ve emir ver (201)
             for _ in range(50):
                 if guard.is_tradeable("BTCUSDT"):
                     break
@@ -242,7 +318,6 @@ async def test_outage_closes_orders_and_reconnect_reopens_them(client, assets):
             r_before = await _place_buy(client, "0.01")
             assert r_before.status_code == 201
 
-            # 2) Kesinti tetikle → ağ kapalıyken emirler kapanır (409 QUOTE_STALE, DB değişmez)
             rows_before = await count_rows()
             network_up = False
             drop_event.set()
@@ -256,7 +331,6 @@ async def test_outage_closes_orders_and_reconnect_reopens_them(client, assets):
             assert r_during.json()["error"]["code"] == "QUOTE_STALE"
             assert await count_rows() == rows_before
 
-            # 3) Ağı geri aç → otomatik yeniden bağlanma → emirler tekrar açılır (201)
             network_up = True
             for _ in range(100):
                 if connection_count >= 2 and guard.is_tradeable("BTCUSDT"):
@@ -270,4 +344,7 @@ async def test_outage_closes_orders_and_reconnect_reopens_them(client, assets):
             runner.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await runner
-            app.dependency_overrides.pop(get_quote_source, None)
+            if prev_override is None:
+                app.dependency_overrides.pop(get_quote_source, None)
+            else:
+                app.dependency_overrides[get_quote_source] = prev_override

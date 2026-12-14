@@ -4,11 +4,13 @@ Gerçek Docker ortamında:
 1. `db` ve `backend` servislerini geçici `--internal` (internetsiz) bir Docker ağına bağlar,
    böylece varsayılan ağ (`*_default`) kesildiğinde backend Binance/internet erişimini kaybeder
    ama PostgreSQL ile konuşmaya ve HTTP isteklerini yanıtlamaya devam eder.
-2. Kesinti öncesi emrin 201 ile geçtiğini doğrular.
+2. Kesinti öncesi emrin 201 ile geçtiğini ve SSE `market_status.state == "HEALTHY"` olduğunu
+   doğrular.
 3. `docker network disconnect` ile backend'in dış ağını keser; emirlerin `409 QUOTE_STALE` ile
-   kapanma süresini ve SSE `market_status` durumunun `DOWN` oluşunu ölçer.
-4. `docker network connect` ile ağı geri verir; Binance WebSocket'in otomatik yeniden bağlanıp
-   emirlerin tekrar `201` ile açılma süresini ölçer.
+   kapanma süresini, `trades` satır sayısının değişmediğini ve SSE `market_status.state == "DOWN"`
+   oluşunu ölçer ve doğrular.
+4. `docker network connect --alias backend` ile ağı geri verir; Binance WebSocket'in otomatik
+   yeniden bağlanıp emirlerin tekrar `201` ile açılma süresini ve `HEALTHY` durumunu doğrular.
 
 Kullanım (proje kök dizininden, `docker compose up -d --build db backend` çalışırken):
     python scripts/outage_test.py
@@ -28,6 +30,11 @@ def _run(cmd: list[str], check: bool = True) -> str:
     if check and proc.returncode != 0:
         raise RuntimeError(f"Komut başarısız ({' '.join(cmd)}): {proc.stderr.strip()}")
     return proc.stdout.strip()
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise RuntimeError(message)
 
 
 def _container_id(service: str) -> str:
@@ -58,6 +65,27 @@ def _probe_in_backend(code: str) -> dict:
     return json.loads(out)
 
 
+def _count_trades() -> int:
+    out = _run(
+        [
+            "docker",
+            "compose",
+            "exec",
+            "-T",
+            "db",
+            "psql",
+            "-U",
+            "app",
+            "-d",
+            "portfolio",
+            "-tA",
+            "-c",
+            "SELECT count(*) FROM trades;",
+        ]
+    )
+    return int(out.strip())
+
+
 def _setup_user_cookie() -> str:
     code = """
 import json, uuid, httpx
@@ -65,9 +93,11 @@ email = f"outage-{uuid.uuid4().hex[:8]}@example.com"
 pw = "guclu-sifre-123"
 with httpx.Client(base_url="http://127.0.0.1:8000", timeout=5.0) as c:
     r_reg = c.post("/auth/register", json={"email": email, "password": pw})
-    assert r_reg.status_code == 201, r_reg.text
+    if r_reg.status_code != 201:
+        raise SystemExit(f"register failed: {r_reg.status_code} {r_reg.text}")
     r_log = c.post("/auth/login", json={"email": email, "password": pw})
-    assert r_log.status_code == 200, r_log.text
+    if r_log.status_code != 200:
+        raise SystemExit(f"login failed: {r_log.status_code} {r_log.text}")
     print(json.dumps({"email": email, "session": r_log.cookies.get("session")}))
 """
     return _probe_in_backend(code)["session"]
@@ -76,26 +106,33 @@ with httpx.Client(base_url="http://127.0.0.1:8000", timeout=5.0) as c:
 def _try_order_and_markets(session_cookie: str) -> dict:
     code = f"""
 import json, uuid, httpx
-with httpx.Client(
-    base_url="http://127.0.0.1:8000",
-    cookies={{"session": {session_cookie!r}}},
-    timeout=5.0,
-) as c:
-    m = c.get("/markets").json()
-    btc = next((x for x in m if x["symbol"] == "BTCUSDT"), None)
-    r = c.post(
-        "/orders",
-        headers={{"Idempotency-Key": str(uuid.uuid4())}},
-        json={{"symbol": "BTCUSDT", "side": "BUY", "quantity": "0.001"}},
-    )
-    body = r.json()
-    err_code = body.get("error", {{}}).get("code") if isinstance(body, dict) else None
-    print(json.dumps({{
-        "order_status": r.status_code,
-        "error_code": err_code,
-        "btc_tradeable": btc["tradeable"] if btc else None,
-        "tradeable_count": sum(1 for x in m if x.get("tradeable")),
-    }}))
+try:
+    with httpx.Client(
+        base_url="http://127.0.0.1:8000",
+        cookies={{"session": {session_cookie!r}}},
+        timeout=5.0,
+    ) as c:
+        m_resp = c.get("/markets")
+        m = m_resp.json() if m_resp.status_code == 200 else []
+        btc = next((x for x in m if x.get("symbol") == "BTCUSDT"), None)
+        r = c.post(
+            "/orders",
+            headers={{"Idempotency-Key": str(uuid.uuid4())}},
+            json={{"symbol": "BTCUSDT", "side": "BUY", "quantity": "0.001"}},
+        )
+        try:
+            body = r.json()
+        except ValueError:
+            body = None
+        err_code = body.get("error", {{}}).get("code") if isinstance(body, dict) else None
+        print(json.dumps({{
+            "order_status": r.status_code,
+            "error_code": err_code,
+            "btc_tradeable": btc["tradeable"] if btc else None,
+            "tradeable_count": sum(1 for x in m if x.get("tradeable")),
+        }}))
+except httpx.HTTPError as exc:
+    print(json.dumps({{"order_status": None, "error_code": f"HTTP_ERROR: {{exc!r}}"}}))
 """
     return _probe_in_backend(code)
 
@@ -105,10 +142,15 @@ def _read_first_sse_status() -> dict:
 import json, httpx
 with httpx.Client(base_url="http://127.0.0.1:8000", timeout=5.0) as c:
     with c.stream("GET", "/stream") as resp:
+        current_event = None
         for line in resp.iter_lines():
-            if line.startswith("data: "):
+            if line.startswith("event: "):
+                current_event = line[7:].strip()
+            elif line.startswith("data: ") and current_event == "market_status":
                 print(line[6:])
                 break
+        else:
+            raise SystemExit("SSE market_status olayı okunamadı")
 """
     return _probe_in_backend(code)
 
@@ -129,11 +171,13 @@ def main() -> int:
     db_disconnected = False
     try:
         _run(["docker", "network", "connect", "--alias", "db", INTERNAL_NET, db_cid])
-        _run(["docker", "network", "connect", INTERNAL_NET, be_cid])
+        _run(["docker", "network", "connect", "--alias", "backend", INTERNAL_NET, be_cid])
         _run(["docker", "network", "disconnect", default_net, db_cid])
         db_disconnected = True
         _run(["docker", "compose", "restart", "backend"])
+
         # Backend açılışını bekle (/health 200)
+        healthy = False
         for _ in range(30):
             try:
                 health = _probe_in_backend(
@@ -141,21 +185,30 @@ def main() -> int:
                     'print(json.dumps(httpx.get("http://127.0.0.1:8000/health", timeout=2).json()))'
                 )
                 if health.get("status") == "ok":
+                    healthy = True
                     break
             except Exception:
                 time.sleep(0.5)
+        _require(healthy, "Backend 15 sn içinde /health 200 dönmedi.")
 
         session = _setup_user_cookie()
 
         # 1) Kesinti öncesi sağlıklı durum bekle
-        pre_status = _read_first_sse_status()
+        res_before: dict = {}
         for _ in range(20):
             res_before = _try_order_and_markets(session)
-            if res_before["order_status"] == 201:
+            if res_before.get("order_status") == 201:
                 break
             time.sleep(0.5)
-        assert res_before["order_status"] == 201, f"Kesinti öncesi emir başarısız: {res_before}"
+        _require(
+            res_before.get("order_status") == 201,
+            f"Kesinti öncesi emir başarısız: {res_before}",
+        )
         pre_status = _read_first_sse_status()
+        _require(
+            pre_status.get("state") == "HEALTHY",
+            f"Kesinti öncesi market_status HEALTHY değil: {pre_status}",
+        )
         print(f"1) Kesinti öncesi: emir={res_before['order_status']}, market_status={pre_status}")
 
         # 2) Ağ kesintisi: docker network disconnect
@@ -166,23 +219,37 @@ def main() -> int:
 
         close_elapsed: float | None = None
         res_closed: dict = {}
+        trades_before_reject = _count_trades()
         while time.monotonic() - t_disconnect < 30.0:
+            trades_before_reject = _count_trades()
             res_closed = _try_order_and_markets(session)
-            if res_closed["order_status"] == 409 and res_closed["error_code"] == "QUOTE_STALE":
+            if (
+                res_closed.get("order_status") == 409
+                and res_closed.get("error_code") == "QUOTE_STALE"
+            ):
                 close_elapsed = time.monotonic() - t_disconnect
                 break
             time.sleep(0.5)
-        assert close_elapsed is not None, f"Emirler 30 sn içinde kapanmadı: {res_closed}"
+        _require(close_elapsed is not None, f"Emirler 30 sn içinde kapanmadı: {res_closed}")
+        trades_after_reject = _count_trades()
+        _require(
+            trades_after_reject == trades_before_reject,
+            f"Reddedilen emirde trades değişti: {trades_before_reject} -> {trades_after_reject}",
+        )
         down_status = _read_first_sse_status()
+        _require(
+            down_status.get("state") == "DOWN",
+            f"Kesinti sırasında market_status DOWN değil: {down_status}",
+        )
         print(
             f"   Emirler kapandı: {close_elapsed:.2f} sn | "
             f"emir={res_closed['order_status']} ({res_closed['error_code']}) | "
-            f"market_status={down_status}"
+            f"trades değişmedi ({trades_after_reject}) | market_status={down_status}"
         )
 
-        # 3) Bağlantıyı geri ver: docker network connect
+        # 3) Bağlantıyı geri ver: docker network connect (--alias backend korunur)
         t_reconnect = time.monotonic()
-        _run(["docker", "network", "connect", default_net, be_cid])
+        _run(["docker", "network", "connect", "--alias", "backend", default_net, be_cid])
         be_disconnected = False
         print("3) docker network connect uygulandı, emirlerin tekrar açılması bekleniyor...")
 
@@ -190,12 +257,16 @@ def main() -> int:
         res_reopened: dict = {}
         while time.monotonic() - t_reconnect < 60.0:
             res_reopened = _try_order_and_markets(session)
-            if res_reopened["order_status"] == 201:
+            if res_reopened.get("order_status") == 201:
                 reopen_elapsed = time.monotonic() - t_reconnect
                 break
             time.sleep(0.5)
-        assert reopen_elapsed is not None, f"Emirler 60 sn içinde açılmadı: {res_reopened}"
+        _require(reopen_elapsed is not None, f"Emirler 60 sn içinde açılmadı: {res_reopened}")
         up_status = _read_first_sse_status()
+        _require(
+            up_status.get("state") == "HEALTHY",
+            f"Toparlanma sonrası market_status HEALTHY değil: {up_status}",
+        )
         print(
             f"   Emirler tekrar açıldı: {reopen_elapsed:.2f} sn | "
             f"emir={res_reopened['order_status']} | market_status={up_status}"
@@ -209,6 +280,7 @@ def main() -> int:
             "close_seconds": round(close_elapsed, 2),
             "during_order_status": res_closed["order_status"],
             "during_error_code": res_closed["error_code"],
+            "trades_unchanged_on_reject": trades_after_reject == trades_before_reject,
             "down_market_status": down_status,
             "reopen_seconds": round(reopen_elapsed, 2),
             "after_order_status": res_reopened["order_status"],
@@ -219,7 +291,10 @@ def main() -> int:
         return 0
     finally:
         if be_disconnected:
-            _run(["docker", "network", "connect", default_net, be_cid], check=False)
+            _run(
+                ["docker", "network", "connect", "--alias", "backend", default_net, be_cid],
+                check=False,
+            )
         if db_disconnected:
             _run(
                 ["docker", "network", "connect", "--alias", "db", default_net, db_cid],
