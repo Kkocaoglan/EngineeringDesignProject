@@ -80,6 +80,7 @@ export function useReplayMode(): boolean {
 export function useLiveStream(onQuote?: (quotes: QuoteUpdate[]) => void) {
   const [status, setStatus] = useState<MarketStatus>("Bağlanıyor...");
   const [symbolsClosed, setSymbolsClosed] = useState<string[]>([]);
+  const [hasMarketStatus, setHasMarketStatus] = useState(false);
   const isReplay = useReplayMode();
   const onQuoteRef = useRef(onQuote);
 
@@ -114,6 +115,7 @@ export function useLiveStream(onQuote?: (quotes: QuoteUpdate[]) => void) {
       try {
         const s: MarketStatusEvent = JSON.parse((e as MessageEvent).data);
         hasServerStatus = true;
+        setHasMarketStatus(true);
         setStatus(
           s.state === "HEALTHY" ? "Canlı bağlantı aktif" : "Canlı veri alınamıyor"
         );
@@ -140,5 +142,5 @@ export function useLiveStream(onQuote?: (quotes: QuoteUpdate[]) => void) {
 
   const isLive = status === "Canlı bağlantı aktif";
 
-  return { status, isLive, symbolsClosed, isReplay, setStatus };
+  return { status, isLive, symbolsClosed, hasMarketStatus, isReplay, setStatus };
 }

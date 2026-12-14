@@ -166,6 +166,7 @@ export default function Market() {
   const { lang } = useLanguage();
   const en = lang === "en";
   const [coins, setCoins] = useState<Coin[]>([]);
+  const [marketsError, setMarketsError] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [cash, setCash] = useState<string | null>(user?.cash ?? null);
 
@@ -189,11 +190,14 @@ export default function Market() {
   }, [user?.cash]);
 
   // Canlı SSE veri akışı (Rehber 2.5 & 2.10 - useLiveStream)
-  const { status, isLive, symbolsClosed, setStatus } = useLiveStream((quotes) => {
-    setCoins((prev) =>
-      prev.map((c) => {
+  const { status, isLive, symbolsClosed, hasMarketStatus } = useLiveStream((quotes) => {
+    setMarketsError(false);
+    setCoins((prev) => {
+      const seen = new Set<string>();
+      const updated = prev.map((c) => {
         const q = quotes.find((x) => x.symbol === c.symbol);
         if (!q) return c;
+        seen.add(c.symbol);
         let { dir, tick } = c;
         // Yön karşılaştırması Decimal ile
         if (c.bid !== null && !new Decimal(q.bid).eq(c.bid)) {
@@ -206,36 +210,85 @@ export default function Market() {
           ask: q.ask,
           received_at: q.received_at,
           spread: new Decimal(q.ask).minus(q.bid).toFixed(),
+          tradeable: true,
           dir,
           tick,
         };
-      })
-    );
+      });
+
+      // İlk /markets henüz gelmediyse veya hata verdiyse SSE'den gelen sembollerle tabloyu doldur
+      for (const q of quotes) {
+        if (!seen.has(q.symbol) && !updated.some((c) => c.symbol === q.symbol)) {
+          updated.push({
+            symbol: q.symbol,
+            bid: q.bid,
+            ask: q.ask,
+            spread: new Decimal(q.ask).minus(q.bid).toFixed(),
+            received_at: q.received_at,
+            tradeable: true,
+            dir: null,
+            tick: 0,
+          });
+        }
+      }
+      return updated;
+    });
   });
 
-  // Fiyatlar backend'den: ilk liste
+  // Fiyatlar backend'den: ilk liste (hata durumunda yeniden dener)
   useEffect(() => {
     let alive = true;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    fetch("/api/markets")
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((rows: MarketRow[]) => {
-        if (alive && Array.isArray(rows)) {
-          setCoins(rows.map((r) => ({ ...r, dir: null, tick: 0 })));
-        }
-      })
-      .catch(() => {
-        if (alive) setStatus("Piyasa verisi alınamadı");
-      });
+    const fetchMarkets = () => {
+      fetch("/api/markets")
+        .then((r) => (r.ok ? r.json() : Promise.reject()))
+        .then((rows: MarketRow[]) => {
+          if (!alive || !Array.isArray(rows)) return;
+          setMarketsError(false);
+          setCoins((prev) => {
+            const prevBySymbol = new Map(prev.map((c) => [c.symbol, c]));
+            const merged = rows.map((r) => {
+              const existing = prevBySymbol.get(r.symbol);
+              if (existing && existing.received_at !== null) {
+                const existingTs = Date.parse(existing.received_at);
+                const rowTs = r.received_at ? Date.parse(r.received_at) : -Infinity;
+                if (!Number.isNaN(existingTs) && (Number.isNaN(rowTs) || existingTs >= rowTs)) {
+                  return existing;
+                }
+              }
+              return { ...r, dir: existing?.dir ?? null, tick: existing?.tick ?? 0 };
+            });
+            const mergedSymbols = new Set(merged.map((c) => c.symbol));
+            for (const existing of prev) {
+              if (!mergedSymbols.has(existing.symbol)) merged.push(existing);
+            }
+            return merged;
+          });
+        })
+        .catch(() => {
+          if (!alive) return;
+          setMarketsError(true);
+          retryTimer = setTimeout(fetchMarkets, 2000);
+        });
+    };
+
+    fetchMarkets();
 
     return () => {
       alive = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
     };
-  }, [setStatus]);
+  }, []);
 
-  const selectedCoin = coins.find((c) => c.symbol === selected) ?? null;
-  const isSelectedClosed =
-    selectedCoin !== null && (!selectedCoin.tradeable || symbolsClosed.includes(selectedCoin.symbol));
+  const isCoinClosed = (coin: Coin) => {
+    if (coin.bid === null || coin.ask === null) return true;
+    if (symbolsClosed.includes(coin.symbol)) return true;
+    return hasMarketStatus ? false : !coin.tradeable;
+  };
+
+  const selectedCoin = coins.find((c) => c.symbol === selected) ?? coins[0] ?? null;
+  const isSelectedClosed = selectedCoin !== null && isCoinClosed(selectedCoin);
   const isSelectedTradeable = Boolean(selectedCoin && isLive && !isSelectedClosed);
   // Alışta ask, satışta bid (string olarak, sözleşme gereği)
   const livePrice = selectedCoin ? (side === "BUY" ? selectedCoin.ask : selectedCoin.bid) : null;
@@ -333,7 +386,7 @@ export default function Market() {
                     : null;
                 const d = digitsOf(coin.symbol);
                 const effect = coin.dir ? `flash-${coin.dir} price-${coin.dir}` : "";
-                const coinClosed = !coin.tradeable || symbolsClosed.includes(coin.symbol);
+                const coinClosed = isCoinClosed(coin);
 
                 return (
                   <tr
@@ -375,7 +428,15 @@ export default function Market() {
               })}
               {coins.length === 0 && (
                 <tr>
-                  <td colSpan={5}>{en ? "Loading market data..." : "Piyasa verisi yükleniyor..."}</td>
+                  <td colSpan={5}>
+                    {marketsError
+                      ? en
+                        ? "Failed to load market data, retrying..."
+                        : "Piyasa verisi alınamadı, yeniden deneniyor..."
+                      : en
+                        ? "Loading market data..."
+                        : "Piyasa verisi yükleniyor..."}
+                  </td>
                 </tr>
               )}
             </tbody>

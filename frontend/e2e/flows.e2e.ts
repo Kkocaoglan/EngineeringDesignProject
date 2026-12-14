@@ -603,4 +603,122 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
       "/history veri sonrası 375 px yatay taşma var"
     ).toBeLessThanOrEqual(historyAfterData.innerWidth);
   });
+
+  test("Akış 8 (#68): İlk /markets tradeable:false gelip SSE taze fiyat verince emir açılır", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    // İlk /markets cevabı henüz fiyat yok / tradeable:false döndürsün
+    await page.route("**/api/markets", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: null,
+            ask: null,
+            spread: null,
+            received_at: null,
+            tradeable: false,
+          },
+          {
+            symbol: "ETHUSDT",
+            bid: null,
+            ask: null,
+            spread: null,
+            received_at: null,
+            tradeable: false,
+          },
+        ]),
+      });
+    });
+
+    // SSE önce boş/kapalı durumla gelsin, ardından HEALTHY + taze fiyat göndersin
+    let streamCalls = 0;
+    await page.route("**/api/stream", async (route) => {
+      streamCalls += 1;
+      const sseBody =
+        streamCalls === 1
+          ? `event: market_status\ndata: ${JSON.stringify({ state: "DOWN", symbols_closed: ["BTCUSDT", "ETHUSDT"] })}\n\n`
+          : `event: market_status\ndata: ${JSON.stringify({ state: "HEALTHY", symbols_closed: [] })}\n\n` +
+            `event: quote\ndata: ${JSON.stringify([
+              {
+                symbol: "BTCUSDT",
+                bid: "100000.00000000",
+                ask: "100010.00000000",
+                received_at: "2026-10-23T12:00:05.000Z",
+              },
+            ])}\n\n`;
+
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        headers: { "Cache-Control": "no-cache" },
+        body: sseBody,
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+
+    // SSE ikinci bağlantıda taze fiyat gönderdikten sonra sayfa yenilenmeden fiyat dolar ve emir açılır
+    await expect(page.getByText("100010.00").first()).toBeVisible({ timeout: 10000 });
+    await page.locator(".order-form input").fill("0.01");
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeEnabled();
+  });
+
+  test("Akış 9 (#68): İlk /markets isteği başarısız olsa da tablo yeniden deneme / SSE ile dolar", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    let marketCalls = 0;
+    await page.route("**/api/markets", async (route) => {
+      marketCalls += 1;
+      // İlk 2 istek (StrictMode çift çağrısı dahil) 503 dönsün; gerçek yeniden deneme kanıtlansın
+      if (marketCalls <= 2) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "SERVICE_UNAVAILABLE", message: "Geçici hata" } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: "100000.00000000",
+            ask: "100010.00000000",
+            spread: "10.00000000",
+            received_at: "2026-10-23T12:00:00.000Z",
+            tradeable: true,
+          },
+          {
+            symbol: "ETHUSDT",
+            bid: "2500.00000000",
+            ask: "2501.00000000",
+            spread: "1.00000000",
+            received_at: "2026-10-23T12:00:00.000Z",
+            tradeable: true,
+          },
+        ]),
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+
+    // İlk 503'lerden sonra tablo SSE ve yeniden denemeyle dolar (hem BTC hem ETH görünür)
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("cell", { name: /ETH\/USDT/ })).toBeVisible({ timeout: 10000 });
+    expect(marketCalls).toBeGreaterThanOrEqual(3);
+  });
 });
