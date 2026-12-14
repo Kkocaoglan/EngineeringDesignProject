@@ -157,24 +157,34 @@ async def build_portfolio(
 ) -> PortfolioOut:
     """Kullanıcının nakit, gerçekleşmiş K/Z ve açık pozisyonlarını TEK SQL sorgusunda
     (READ COMMITTED altında dahi tek tutarlı anlık görüntüden) okuyup bid fiyatlarıyla değerler."""
-    realized_subq = (
-        select(func.coalesce(func.sum(Trade.realized_pnl), Decimal("0")))
-        .where(Trade.account_id == Account.id)
-        .scalar_subquery()
+    acct_cte = (
+        select(Account.id.label("account_id"), Account.cash.label("cash"))
+        .where(Account.user_id == user_id)
+        .cte("acct")
+    )
+    realized_cte = (
+        select(
+            Trade.account_id.label("account_id"),
+            func.sum(Trade.realized_pnl).label("realized_total"),
+        )
+        .where(Trade.account_id.in_(select(acct_cte.c.account_id)))
+        .group_by(Trade.account_id)
+        .cte("realized")
     )
     stmt = (
         select(
-            Account.cash,
-            realized_subq.label("realized_total"),
+            acct_cte.c.cash,
+            func.coalesce(realized_cte.c.realized_total, Decimal("0")).label("realized_total"),
             Position.symbol,
             Position.quantity,
             Position.cost_basis,
         )
+        .select_from(acct_cte)
+        .outerjoin(realized_cte, realized_cte.c.account_id == acct_cte.c.account_id)
         .outerjoin(
             Position,
-            and_(Position.account_id == Account.id, Position.quantity > 0),
+            and_(Position.account_id == acct_cte.c.account_id, Position.quantity > 0),
         )
-        .where(Account.user_id == user_id)
         .order_by(Position.symbol)
     )
     rows = (await session.execute(stmt)).all()
