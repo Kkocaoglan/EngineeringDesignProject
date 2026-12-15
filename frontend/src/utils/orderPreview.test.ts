@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
 import {
+  buildOrderPayload,
   calcPreview,
   digitsOf,
   floorToStep,
@@ -112,5 +113,72 @@ describe("emir hata eşleme, basamak ve başarı metni", () => {
     expect(text).toContain("0.01 BTCUSDT");
     expect(text).toContain("100010.00 USDT");
     expect(text).toContain("8998.90 USDT");
+  });
+
+  it("yeni limit/stop ve alarm hata kodlarını Türkçe mesaja çevirir", () => {
+    expect(getOrderErrorMessage("TOO_MANY_OPEN_ORDERS")).toContain("20 açık emir");
+    expect(getOrderErrorMessage("TOO_MANY_ALERTS")).toContain("20 aktif");
+    expect(getOrderErrorMessage("ORDER_NOT_OPEN")).toContain("açık değil");
+    expect(getOrderErrorMessage("ORDER_NOT_FOUND")).toBe("Emir bulunamadı.");
+    expect(getOrderErrorMessage("ALERT_NOT_FOUND")).toBe("Fiyat alarmı bulunamadı.");
+  });
+
+  it("buildOrderPayload MARKET, LIMIT ve STOP emirleri için sözleşmeye uygun gövde üretir", () => {
+    expect(
+      buildOrderPayload({
+        symbol: "BTCUSDT",
+        side: "BUY",
+        type: "MARKET",
+        quantity: "0.01",
+        expectedPrice: "100010.00",
+      })
+    ).toEqual({
+      symbol: "BTCUSDT",
+      side: "BUY",
+      quantity: "0.01",
+      expected_price: "100010.00",
+    });
+
+    expect(
+      buildOrderPayload({
+        symbol: "BTCUSDT",
+        side: "BUY",
+        type: "LIMIT",
+        quantity: "0.01",
+        limitPrice: "95000.00",
+      })
+    ).toEqual({
+      symbol: "BTCUSDT",
+      side: "BUY",
+      type: "LIMIT",
+      quantity: "0.01",
+      limit_price: "95000.00",
+    });
+
+    expect(
+      buildOrderPayload({
+        symbol: "BTCUSDT",
+        side: "BUY",
+        type: "STOP",
+        quantity: "0.01",
+        stopPrice: "90000.00",
+      })
+    ).toEqual({
+      symbol: "BTCUSDT",
+      side: "SELL",
+      type: "STOP",
+      quantity: "0.01",
+      stop_price: "90000.00",
+    });
+
+    const openMsg = formatOrderSuccess({
+      status: "OPEN",
+      type: "LIMIT",
+      symbol: "BTCUSDT",
+      quantity: "0.01",
+      limit_price: "95000.00",
+    });
+    expect(openMsg).toContain("Limit emri oluşturuldu");
+    expect(openMsg).toContain("95000.00 USDT");
   });
 });
