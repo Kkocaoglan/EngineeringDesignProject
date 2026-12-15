@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import Decimal from "decimal.js";
+import { ApiError as ClientApiError, api, type TransferItem } from "../api/client";
 import { useLanguage } from "../context/languageContextDef";
-import { calcTradeTotal } from "../utils/format";
+import { calcTradeTotal, formatMoney } from "../utils/format";
 
 const API_BASE = "/api";
 const PAGE_LIMIT = 50;
@@ -86,10 +87,14 @@ function safe(fn: () => string, fallback: string) {
 export default function TradeHistory() {
   const { lang } = useLanguage();
   const en = lang === "en";
+  const [activeTab, setActiveTab] = useState<"TRADES" | "TRANSFERS">("TRADES");
   const [trades, setTrades] = useState<Trade[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [transfers, setTransfers] = useState<TransferItem[]>([]);
+  const [transfersLoading, setTransfersLoading] = useState(false);
+  const [transfersError, setTransfersError] = useState("");
 
   async function load(cursor: string | null) {
     setLoading(true);
@@ -109,82 +114,193 @@ export default function TradeHistory() {
     }
   }
 
+  async function loadTransfers() {
+    setTransfersLoading(true);
+    setTransfersError("");
+    try {
+      const items = await api.transfers();
+      setTransfers(Array.isArray(items) ? items : []);
+    } catch (e) {
+      setTransfersError(
+        e instanceof ClientApiError
+          ? e.message
+          : en
+            ? "Could not load transfers."
+            : "Para hareketleri alınamadı."
+      );
+    } finally {
+      setTransfersLoading(false);
+    }
+  }
+
   useEffect(() => {
     load(null);
   }, []);
+
+  const switchTab = (tab: "TRADES" | "TRANSFERS") => {
+    setActiveTab(tab);
+    if (tab === "TRANSFERS") {
+      loadTransfers();
+    }
+  };
 
   return (
     <section className="market-page">
       <div className="market-heading">
         <h1>{en ? "Trade History" : "Geçmiş"}</h1>
         <p>
-          {en
-            ? "Your executed trades (newest to oldest, Turkey time)."
-            : "Gerçekleşen işlemlerin (en yeniden eskiye, Türkiye saati)."}
+          {activeTab === "TRADES"
+            ? en
+              ? "Your executed trades (newest to oldest, Turkey time)."
+              : "Gerçekleşen işlemlerin (en yeniden eskiye, Türkiye saati)."
+            : en
+              ? "Your simulated deposits and withdrawals (newest to oldest)."
+              : "Sanal para yatırma ve çekme hareketlerin (en yeniden eskiye)."}
         </p>
       </div>
 
-      {error && <p className="order-error">{error}</p>}
-
-      <div className="market-table-wrapper">
-        <table className="market-table">
-          <thead>
-            <tr>
-              <th>{en ? "Date" : "Tarih"}</th>
-              <th>Coin</th>
-              <th>{en ? "Side" : "Yön"}</th>
-              <th>{en ? "Quantity" : "Miktar"}</th>
-              <th>{en ? "Price (USDT)" : "Fiyat (USDT)"}</th>
-              <th>{en ? "Fee (USDT)" : "Komisyon (USDT)"}</th>
-              <th>{en ? "Total (USDT)" : "Toplam (USDT)"}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {trades.map((t) => (
-              <tr key={t.id}>
-                <td>{formatDate(t.created_at)}</td>
-                <td><strong>{t.symbol.replace("USDT", "/USDT")}</strong></td>
-                <td className={t.side === "BUY" ? "price-up" : "price-down"}>
-                  {t.side === "BUY" ? (en ? "Buy" : "Alış") : en ? "Sell" : "Satış"}
-                </td>
-                <td>{safe(() => new Decimal(t.quantity).toString(), t.quantity)}</td>
-                <td>{safe(() => new Decimal(t.price).toFixed(2), t.price)}</td>
-                <td>{safe(() => new Decimal(t.fee).toFixed(4), t.fee)}</td>
-                <td>{safe(() => totalOf(t).toFixed(2), t.notional)}</td>
-              </tr>
-            ))}
-            {!loading && !error && trades.length === 0 && (
-              <tr>
-                <td colSpan={7}>{en ? "No trades yet." : "Henüz işlem yok."}</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <div style={{ marginTop: 16, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        {nextCursor && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => load(nextCursor)}
-            disabled={loading}
-          >
-            {loading ? (en ? "Loading..." : "Yükleniyor...") : en ? "Load More" : "Daha fazla yükle"}
-          </button>
-        )}
+      <div className="sub-tabs" role="tablist">
         <button
           type="button"
-          className="btn-secondary"
-          onClick={() => load(null)}
-          disabled={loading}
+          role="tab"
+          aria-selected={activeTab === "TRADES"}
+          className={`sub-tab-btn ${activeTab === "TRADES" ? "active" : ""}`}
+          onClick={() => switchTab("TRADES")}
         >
-          {en ? "Refresh" : "Yenile"}
+          {en ? "Trades" : "İşlemler"}
         </button>
-        {loading && trades.length === 0 && (
-          <span style={{ color: "#94a3b8", fontSize: 13 }}> {en ? "Loading..." : "Yükleniyor..."}</span>
-        )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "TRANSFERS"}
+          className={`sub-tab-btn ${activeTab === "TRANSFERS" ? "active" : ""}`}
+          onClick={() => switchTab("TRANSFERS")}
+        >
+          {en ? "Cash Transfers" : "Para hareketleri"}
+        </button>
       </div>
+
+      {activeTab === "TRADES" ? (
+        <>
+          {error && <p className="order-error">{error}</p>}
+
+          <div className="market-table-wrapper">
+            <table className="market-table">
+              <thead>
+                <tr>
+                  <th>{en ? "Date" : "Tarih"}</th>
+                  <th>Coin</th>
+                  <th>{en ? "Side" : "Yön"}</th>
+                  <th>{en ? "Quantity" : "Miktar"}</th>
+                  <th>{en ? "Price (USDT)" : "Fiyat (USDT)"}</th>
+                  <th>{en ? "Fee (USDT)" : "Komisyon (USDT)"}</th>
+                  <th>{en ? "Total (USDT)" : "Toplam (USDT)"}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {trades.map((t) => (
+                  <tr key={t.id}>
+                    <td>{formatDate(t.created_at)}</td>
+                    <td><strong>{t.symbol.replace("USDT", "/USDT")}</strong></td>
+                    <td className={t.side === "BUY" ? "price-up" : "price-down"}>
+                      {t.side === "BUY" ? (en ? "Buy" : "Alış") : en ? "Sell" : "Satış"}
+                    </td>
+                    <td>{safe(() => new Decimal(t.quantity).toString(), t.quantity)}</td>
+                    <td>{safe(() => new Decimal(t.price).toFixed(2), t.price)}</td>
+                    <td>{safe(() => new Decimal(t.fee).toFixed(4), t.fee)}</td>
+                    <td>{safe(() => totalOf(t).toFixed(2), t.notional)}</td>
+                  </tr>
+                ))}
+                {!loading && !error && trades.length === 0 && (
+                  <tr>
+                    <td colSpan={7}>{en ? "No trades yet." : "Henüz işlem yok."}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div style={{ marginTop: 16, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            {nextCursor && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => load(nextCursor)}
+                disabled={loading}
+              >
+                {loading ? (en ? "Loading..." : "Yükleniyor...") : en ? "Load More" : "Daha fazla yükle"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => load(null)}
+              disabled={loading}
+            >
+              {en ? "Refresh" : "Yenile"}
+            </button>
+            {loading && trades.length === 0 && (
+              <span style={{ color: "#94a3b8", fontSize: 13 }}> {en ? "Loading..." : "Yükleniyor..."}</span>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          {transfersError && <p className="order-error">{transfersError}</p>}
+
+          <div className="market-table-wrapper">
+            <table className="market-table">
+              <thead>
+                <tr>
+                  <th>{en ? "Date" : "Tarih"}</th>
+                  <th>{en ? "Type" : "Tür"}</th>
+                  <th>{en ? "Amount (USDT)" : "Tutar (USDT)"}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {transfers.map((tr) => (
+                  <tr key={tr.entry_id}>
+                    <td>{formatDate(tr.created_at)}</td>
+                    <td className={tr.kind === "DEPOSIT" ? "price-up" : "price-down"}>
+                      {tr.kind === "DEPOSIT"
+                        ? en
+                          ? "Deposit"
+                          : "Yatırma"
+                        : en
+                          ? "Withdraw"
+                          : "Çekme"}
+                    </td>
+                    <td>{formatMoney(tr.amount)}</td>
+                  </tr>
+                ))}
+                {!transfersLoading && !transfersError && transfers.length === 0 && (
+                  <tr>
+                    <td colSpan={3}>
+                      {en ? "No cash transfers yet." : "Henüz para hareketi yok."}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div style={{ marginTop: 16, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={loadTransfers}
+              disabled={transfersLoading}
+            >
+              {en ? "Refresh" : "Yenile"}
+            </button>
+            {transfersLoading && transfers.length === 0 && (
+              <span style={{ color: "#94a3b8", fontSize: 13 }}>
+                {en ? "Loading..." : "Yükleniyor..."}
+              </span>
+            )}
+          </div>
+        </>
+      )}
     </section>
   );
 }

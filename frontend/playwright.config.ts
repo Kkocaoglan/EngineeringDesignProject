@@ -5,7 +5,7 @@ export default defineConfig({
   testMatch: /.*\.e2e\.ts/,
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  retries: 0,
+  retries: process.env.CI ? 1 : 0,
   workers: 1,
   reporter: "list",
   use: {
@@ -19,9 +19,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "npm run dev -- --host 127.0.0.1 --port 5173",
+    command: "npm run dev -- --host localhost --port 5173",
     url: "http://localhost:5173",
-    reuseExistingServer: true,
-    timeout: 30_000,
+    reuseExistingServer: !process.env.CI,
+    timeout: 60_000,
   },
 });

@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import { LanguageProvider } from "./context/LanguageContext";
 import { Navbar } from "./components/Navbar";
+import { LiveNotifications } from "./components/LiveNotifications";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
@@ -17,6 +18,7 @@ export default function App() {
         <AuthProvider>
           <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "#0b1120", color: "#f8fafc" }}>
             <Navbar />
+            <LiveNotifications />
             <main style={{ flex: 1 }}>
               <Routes>
                 {/* Karşılama sayfası (giriş yapılmışsa /market'e yönlendirir) */}

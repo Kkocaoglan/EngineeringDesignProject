@@ -172,6 +172,7 @@ async def test_stream_emits_portfolio_updated_periodically_and_on_trade_notifica
                     unrealized_pnl=f"{unrealized:.8f}",
                 )
             ],
+            net_deposits="10000.00000000",
         )
 
     monkeypatch.setattr(stream_router, "build_portfolio", fake_build_portfolio)

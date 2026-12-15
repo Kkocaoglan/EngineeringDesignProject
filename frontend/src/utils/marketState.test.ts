@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { isCoinClosed, mergeMarketRows, type CoinRow, type MarketRow } from "./marketState";
+import {
+  applyQuoteUpdates,
+  isCoinClosed,
+  mergeMarketRows,
+  type CoinRow,
+  type MarketRow,
+} from "./marketState";
 
 describe("isCoinClosed (#68)", () => {
   const baseCoin = {
@@ -88,5 +94,56 @@ describe("mergeMarketRows (#68)", () => {
     const merged = mergeMarketRows(rows, prev);
     expect(merged[0].bid).toBe("100500.00");
     expect(merged[0].tradeable).toBe(true);
+  });
+});
+
+describe("applyQuoteUpdates (#138)", () => {
+  it("mevcut satırda tradeable:false değerini SSE quote ile true yapmaz, fiyat/spread/yön günceller", () => {
+    const prev: CoinRow[] = [
+      {
+        symbol: "BTCUSDT",
+        bid: "100000.00",
+        ask: "100010.00",
+        spread: "10.00",
+        received_at: "2026-10-23T12:00:00.000Z",
+        tradeable: false,
+        dir: null,
+        tick: 0,
+      },
+    ];
+
+    const updated = applyQuoteUpdates(prev, [
+      {
+        symbol: "BTCUSDT",
+        bid: "100050.00",
+        ask: "100062.50",
+        received_at: "2026-10-23T12:00:01.000Z",
+      },
+    ]);
+
+    expect(updated).toHaveLength(1);
+    expect(updated[0].tradeable).toBe(false);
+    expect(updated[0].bid).toBe("100050.00");
+    expect(updated[0].spread).toBe("12.5");
+    expect(updated[0].dir).toBe("up");
+    expect(updated[0].tick).toBe(1);
+  });
+
+  it("SSE'den ilk kez gelen sembolü tradeable:false olarak ekler (hasMarketStatus olmadan açılmaz)", () => {
+    const updated = applyQuoteUpdates([], [
+      {
+        symbol: "ETHUSDT",
+        bid: "2500.00",
+        ask: "2501.25",
+        received_at: "2026-10-23T12:00:01.000Z",
+      },
+    ]);
+
+    expect(updated).toHaveLength(1);
+    expect(updated[0].symbol).toBe("ETHUSDT");
+    expect(updated[0].tradeable).toBe(false);
+    expect(updated[0].spread).toBe("1.25");
+    expect(isCoinClosed(updated[0], true, false, [])).toBe(true);
+    expect(isCoinClosed(updated[0], true, true, [])).toBe(false);
   });
 });

@@ -102,6 +102,7 @@ def test_worked_example_4_steps_matches_guide_exactly():
                 "unrealized_pnl": "25.56960000",
             }
         ],
+        "net_deposits": "0.00000000",
     }
 
 
