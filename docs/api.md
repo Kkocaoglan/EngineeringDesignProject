@@ -68,6 +68,8 @@ Body: {"symbol":"BTCUSDT","side":"BUY","quantity":"0.01","expected_price":"10001
 → 409 QUOTE_STALE (taze fiyat yok) | PRICE_MOVED (fiyat aleyhe PRICE_TOLERANCE'tan fazla oynadı)
 → 422 INSUFFICIENT_FUNDS | INSUFFICIENT_POSITION | FILTER_VIOLATION | DEPTH_EXCEEDED
       | IDEMPOTENCY_KEY_REUSED (aynı anahtar, farklı içerik)
+      MARKET SELL'de kullanılabilir miktar = eldeki miktar − açık LIMIT/STOP satış emirlerindeki miktar;
+      fazlası 422 INSUFFICIENT_POSITION (açık satış emrinin rezerve ettiği coin piyasa emriyle satılamaz).
 → 429 TOO_MANY_REQUESTS (hesap başına saniyede 5 emir)
       Reddedilen emirde veritabanında hiçbir şey değişmez.
 
