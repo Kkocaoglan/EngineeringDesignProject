@@ -199,6 +199,21 @@ async def _load_rules(session: AsyncSession, symbol: str) -> AssetRules:
     return AssetRules(asset.step_size, asset.min_qty, asset.min_notional)
 
 
+async def _reserved_sell_quantity(
+    session: AsyncSession,
+    account_id: uuid.UUID,
+    symbol: str,
+) -> Decimal:
+    return (await session.execute(
+        select(func.coalesce(func.sum(Order.requested_quantity), Decimal("0"))).where(
+            Order.account_id == account_id,
+            Order.symbol == symbol,
+            Order.side == "SELL",
+            Order.status == "OPEN",
+        )
+    )).scalar_one()
+
+
 async def _commit_fill(
     session: AsyncSession,
     account: Account,
@@ -211,13 +226,22 @@ async def _commit_fill(
     *,
     create_order_args: dict[str, Any] | None = None,
     spendable: Decimal | None = None,
+    sellable: Decimal | None = None,
 ) -> tuple[Order, Trade, Fill]:
     """MARKET ve açık LIMIT/STOP emirleri için tek ortak gerçekleşme yolu.
-    spendable: alımda harcanabilecek nakit (açık limit alımların ayırdığı para düşülmüş)."""
+    spendable: alımda harcanabilecek nakit (açık limit alımların ayırdığı para düşülmüş).
+    sellable: satımda kullanılabilecek miktar (açık satış emirlerinin ayırdığı miktar düşülmüş)."""
     settings = get_settings()
     fill = price_fill(side, requested_quantity, quote, rules, settings.fee_rate)
     if fill.side == "BUY":
         check_funds(account.cash if spendable is None else spendable, fill)
+    elif fill.side == "SELL" and sellable is not None and fill.quantity > sellable:
+        raise AppError(
+            422,
+            "INSUFFICIENT_POSITION",
+            f"Kullanılabilir {symbol} miktarı {fmt(sellable)}, "
+            f"{fmt(fill.quantity)} satılamaz.",
+        )
 
     position = (await session.execute(
         select(Position).where(Position.account_id == account.id, Position.symbol == symbol)
@@ -268,6 +292,18 @@ async def _fill_order(session: AsyncSession, account: Account, req: OrderRequest
     # Açık limit alım emirlerinin ayırdığı para piyasa alımında harcanamaz.
     spendable = (await available_cash(session, account, settings.fee_rate)
                  if req.side == "BUY" else None)
+    # Açık satış emirlerinin ayırdığı miktar piyasa satışında satılamaz.
+    sellable: Decimal | None = None
+    if req.side == "SELL":
+        position = (await session.execute(
+            select(Position).where(
+                Position.account_id == account.id,
+                Position.symbol == req.symbol,
+            )
+        )).scalar_one_or_none()
+        held = position.quantity if position else Decimal("0")
+        reserved_qty = await _reserved_sell_quantity(session, account.id, req.symbol)
+        sellable = q8(held - reserved_qty)
     order, trade, fill = await _commit_fill(
         session, account, rules, quote, req.symbol, req.side, req.quantity,
         create_order_args={
@@ -280,6 +316,7 @@ async def _fill_order(session: AsyncSession, account: Account, req: OrderRequest
             "expected_price": req.expected_price,
         },
         spendable=spendable,
+        sellable=sellable,
     )
     order.response = _response(order, trade, fill, account.cash, quote.received_at)
     await session.flush()
@@ -329,14 +366,7 @@ async def _place_open_order(session: AsyncSession, account: Account, req: OrderR
             )
         )).scalar_one_or_none()
         held = position.quantity if position else Decimal("0")
-        reserved_qty = (await session.execute(
-            select(func.coalesce(func.sum(Order.requested_quantity), Decimal("0"))).where(
-                Order.account_id == account.id,
-                Order.symbol == req.symbol,
-                Order.side == "SELL",
-                Order.status == "OPEN",
-            )
-        )).scalar_one()
+        reserved_qty = await _reserved_sell_quantity(session, account.id, req.symbol)
         avail_qty = q8(held - reserved_qty)
         if qty > avail_qty:
             raise AppError(422, "INSUFFICIENT_POSITION",
