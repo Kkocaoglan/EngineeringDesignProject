@@ -1,12 +1,13 @@
-"""Mutabakat (K1 · Hafta 3 · görev 1.12).
+"""Mutabakat (K1 · Hafta 3 · görev 1.12 / #125).
 
-Her hesap için beş değişmezi denetler:
+Her hesap için altı değişmezi denetler:
   1. accounts.cash == SUM(cash_entries.amount)            (bakiye = nakit defterinin toplamı)
   2. positions.quantity == SUM(alım miktarı) − SUM(satım)  (pozisyon = işlemlerin toplamı)
   3. positions.cost_basis == Σ_BUY(notional+fee) − Σ_SELL(notional−fee) + Σ realized_pnl
   4. positions.quantity == 0 ise positions.cost_basis == 0
   5. Her işlem için trade_id ile bağlı tam bir nakit kaydı (kind = side, tutar uyumlu);
      INITIAL/DEPOSIT/WITHDRAW kaydında trade_id NULL, BUY/SELL kaydında dolu olmalı.
+  6. Her FILLED emrin tam bir trade'i var; OPEN, CANCELLED ve REJECTED emirlerin hiç trade'i yok.
 Tutarsızlık varsa listeler ve 1 koduyla çıkar; yoksa "0 tutarsızlık" yazar ve 0 ile çıkar.
 
 Kullanım:  cd backend && python -m app.reconcile
@@ -29,11 +30,11 @@ from app.money import fmt
 @dataclass(frozen=True)
 class Inconsistency:
     account_id: uuid.UUID
-    kind: str  # "cash" | "position" | "cost" | "cost_zero" | "cash_entry"
+    kind: str  # "cash" | "position" | "cost" | "cost_zero" | "cash_entry" | "order_trade"
     symbol: str | None
     expected: Decimal  # defterden / işlemlerden hesaplanan
     actual: Decimal  # tabloda yazan
-    detail: str | None = None  # nakit-işlem eşleşmesinde işlem id / sebep
+    detail: str | None = None  # nakit-işlem / emir-işlem eşleşmesinde id / sebep
 
     def __str__(self) -> str:
         if self.kind in ("cash", "position", "cost"):
@@ -51,6 +52,13 @@ class Inconsistency:
             return (
                 f"hesap {self.account_id} · sıfır miktar maliyet {self.symbol}: "
                 f"miktar 0 ama tabloda {fmt(self.actual)}, beklenen {fmt(self.expected)}"
+            )
+        if self.kind == "order_trade":
+            sym = f" {self.symbol}" if self.symbol else ""
+            extra = f" ({self.detail})" if self.detail else ""
+            return (
+                f"hesap {self.account_id} · emir-işlem{sym}{extra}: "
+                f"tabloda {int(self.actual)} işlem, beklenen {int(self.expected)}"
             )
         sym = f" {self.symbol}" if self.symbol else ""
         extra = f" ({self.detail})" if self.detail else ""
@@ -116,7 +124,7 @@ _COST_ZERO_SQL = text("""
 """)
 
 # Her işlem için tam bir nakit kaydı, uyumlu tür/hesap ve tutar beklenir.
-# FK gereği trade_id dolu bir INITIAL kaydı mutlaka bir işleme bağlanır ve bad_meta ile yakalanır.
+# FK gereği trade_id dolu bir INITIAL/DEPOSIT/WITHDRAW kaydı bad_meta ile yakalanır.
 _TRADE_CASH_ENTRY_SQL = text("""
     SELECT t.account_id,
            t.symbol,
@@ -148,6 +156,20 @@ _TRANSFER_TRADE_ID_SQL = text("""
     SELECT id, account_id, kind, amount, trade_id
     FROM cash_entries
     WHERE kind IN ('DEPOSIT', 'WITHDRAW') AND trade_id IS NOT NULL
+""")
+
+# FILLED emrin tam bir trade'i olmalı; OPEN, CANCELLED ve REJECTED emirlerin hiç trade'i olmamalı.
+_ORDER_TRADE_SQL = text("""
+    SELECT o.account_id,
+           o.symbol,
+           o.id AS order_id,
+           o.status,
+           CASE WHEN o.status = 'FILLED' THEN 1 ELSE 0 END AS expected,
+           COUNT(t.id) AS actual
+    FROM orders o
+    LEFT JOIN trades t ON t.order_id = o.id
+    GROUP BY o.id, o.account_id, o.symbol, o.status
+    HAVING COUNT(t.id) <> CASE WHEN o.status = 'FILLED' THEN 1 ELSE 0 END
 """)
 
 
@@ -201,6 +223,17 @@ async def reconcile(conn: AsyncConnection) -> list[Inconsistency]:
             f"işleme bağlı {r.kind} kaydı {r.id} (işlem {r.trade_id})",
         )
         for r in await conn.execute(_TRANSFER_TRADE_ID_SQL)
+    ]
+    issues += [
+        Inconsistency(
+            r.account_id,
+            "order_trade",
+            r.symbol,
+            Decimal(r.expected),
+            Decimal(r.actual),
+            f"emir {r.order_id} ({r.status})",
+        )
+        for r in await conn.execute(_ORDER_TRADE_SQL)
     ]
     return issues
 
