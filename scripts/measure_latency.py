@@ -166,29 +166,27 @@ def format_markdown_table(
 
 def _markets_probe_worker(
     *,
-    base_url: str,
+    client: httpx.Client,
     interval_seconds: float,
     stop_event: threading.Event,
+    probe_lock: threading.Lock,
     markets_rtts: list[float],
     error_counter: list[int],
-    transport: httpx.BaseTransport | None = None,
 ) -> None:
     """Ayrı iş parçacığında periyodik GET /markets RTT ölçer; hataları sayıp devam eder."""
-    client_kwargs: dict[str, Any] = {"base_url": base_url, "timeout": 10.0}
-    if transport is not None:
-        client_kwargs["transport"] = transport
-
-    with httpx.Client(**client_kwargs) as client:
-        while not stop_event.is_set():
-            t0 = time.perf_counter()
-            try:
-                resp = client.get("/markets")
-                resp.raise_for_status()
-                markets_rtts.append((time.perf_counter() - t0) * 1000.0)
-            except httpx.HTTPError:
+    while not stop_event.is_set():
+        t0 = time.perf_counter()
+        try:
+            resp = client.get("/markets")
+            resp.raise_for_status()
+            rtt_ms = (time.perf_counter() - t0) * 1000.0
+            with probe_lock:
+                markets_rtts.append(rtt_ms)
+        except httpx.HTTPError:
+            with probe_lock:
                 error_counter[0] += 1
-            if stop_event.wait(interval_seconds):
-                break
+        if stop_event.wait(interval_seconds):
+            break
 
 
 def measure_live(
@@ -208,6 +206,7 @@ def measure_live(
 
     symbol_ages: dict[str, list[float]] = defaultdict(list)
     sse_intervals: list[float] = []
+    probe_lock = threading.Lock()
     markets_rtts: list[float] = []
     markets_errors = [0]
     sse_errors = 0
@@ -220,81 +219,91 @@ def measure_live(
     if probe_transport is not None:
         probe_kwargs["transport"] = probe_transport
 
+    probe_client = httpx.Client(**probe_kwargs)
     ready_info: dict[str, Any] = {}
+    stop_probe = threading.Event()
+    probe_thread: threading.Thread | None = None
     try:
-        with httpx.Client(**probe_kwargs) as ready_client:
-            ready_resp = ready_client.get("/ready")
+        try:
+            ready_resp = probe_client.get("/ready")
             if ready_resp.status_code in (200, 503):
                 ready_info = ready_resp.json()
-    except (httpx.HTTPError, ValueError):
-        ready_info = {}
+        except (httpx.HTTPError, ValueError):
+            ready_info = {}
 
-    stop_probe = threading.Event()
-    probe_thread = threading.Thread(
-        target=_markets_probe_worker,
-        kwargs={
-            "base_url": base_url,
-            "interval_seconds": markets_interval_seconds,
-            "stop_event": stop_probe,
-            "markets_rtts": markets_rtts,
-            "error_counter": markets_errors,
-            "transport": probe_transport,
-        },
-        daemon=True,
-    )
-    probe_thread.start()
+        probe_thread = threading.Thread(
+            target=_markets_probe_worker,
+            kwargs={
+                "client": probe_client,
+                "interval_seconds": markets_interval_seconds,
+                "stop_event": stop_probe,
+                "probe_lock": probe_lock,
+                "markets_rtts": markets_rtts,
+                "error_counter": markets_errors,
+            },
+            daemon=True,
+        )
+        probe_thread.start()
 
-    sse_timeout = httpx.Timeout(
-        connect=10.0,
-        read=sse_read_timeout_seconds,
-        write=10.0,
-        pool=10.0,
-    )
-    stream_kwargs: dict[str, Any] = {"base_url": base_url, "timeout": sse_timeout}
-    if stream_transport is not None:
-        stream_kwargs["transport"] = stream_transport
+        sse_timeout = httpx.Timeout(
+            connect=10.0,
+            read=sse_read_timeout_seconds,
+            write=10.0,
+            pool=10.0,
+        )
+        stream_kwargs: dict[str, Any] = {"base_url": base_url, "timeout": sse_timeout}
+        if stream_transport is not None:
+            stream_kwargs["transport"] = stream_transport
 
-    try:
-        with httpx.Client(**stream_kwargs) as stream_client:
-            with stream_client.stream("GET", "/stream") as resp:
-                resp.raise_for_status()
-                current_event: str | None = None
-                for raw_line in resp.iter_lines():
-                    now_perf = time.perf_counter()
-                    if now_perf >= deadline:
-                        break
-                    if raw_line.startswith("event: "):
-                        current_event = raw_line[7:].strip()
-                        continue
-                    if not raw_line.startswith("data: "):
-                        continue
+        try:
+            with httpx.Client(**stream_kwargs) as stream_client:
+                with stream_client.stream("GET", "/stream") as resp:
+                    resp.raise_for_status()
+                    current_event: str | None = None
+                    for raw_line in resp.iter_lines():
+                        now_perf = time.perf_counter()
+                        if now_perf >= deadline:
+                            break
+                        if raw_line.startswith("event: "):
+                            current_event = raw_line[7:].strip()
+                            continue
+                        if not raw_line.startswith("data: "):
+                            continue
 
-                    payload = json.loads(raw_line[6:])
-                    if current_event == "market_status":
-                        market_states.append(
-                            {
-                                "observed_at": datetime.now(UTC).isoformat(timespec="seconds"),
-                                **payload,
-                            }
-                        )
-                    elif current_event == "quote":
-                        observed_at = datetime.now(UTC)
-                        quote_events += 1
-                        if last_quote_perf is not None:
-                            sse_intervals.append((now_perf - last_quote_perf) * 1000.0)
-                        last_quote_perf = now_perf
+                        payload = json.loads(raw_line[6:])
+                        if current_event == "market_status":
+                            market_states.append(
+                                {
+                                    "observed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                                    **payload,
+                                }
+                            )
+                        elif current_event == "quote":
+                            observed_at = datetime.now(UTC)
+                            quote_events += 1
+                            if last_quote_perf is not None:
+                                sse_intervals.append((now_perf - last_quote_perf) * 1000.0)
+                            last_quote_perf = now_perf
 
-                        for item in payload:
-                            sym = str(item["symbol"]).upper()
-                            age_ms, clamped = compute_quote_age_ms(item["received_at"], observed_at)
-                            if clamped:
-                                clamped_negative_samples += 1
-                            symbol_ages[sym].append(age_ms)
-    except httpx.HTTPError:
-        sse_errors += 1
+                            for item in payload:
+                                sym = str(item["symbol"]).upper()
+                                age_ms, clamped = compute_quote_age_ms(
+                                    item["received_at"], observed_at
+                                )
+                                if clamped:
+                                    clamped_negative_samples += 1
+                                symbol_ages[sym].append(age_ms)
+        except httpx.HTTPError:
+            sse_errors += 1
     finally:
         stop_probe.set()
-        probe_thread.join(timeout=5.0)
+        if probe_thread is not None:
+            probe_thread.join(timeout=11.0)
+        probe_client.close()
+
+    with probe_lock:
+        markets_rtts_snapshot = list(markets_rtts)
+        markets_errors_snapshot = markets_errors[0]
 
     ended_at = datetime.now(UTC)
     elapsed_seconds = round(time.perf_counter() - t_start, 2)
@@ -306,7 +315,7 @@ def measure_live(
     all_ages = [v for vals in symbol_ages.values() for v in vals]
     overall_summary = summarize_samples(all_ages, stale_threshold_ms=stale_threshold_ms)
     sse_summary = summarize_samples(sse_intervals, stale_threshold_ms=stale_threshold_ms)
-    rtt_summary = summarize_samples(markets_rtts, stale_threshold_ms=stale_threshold_ms)
+    rtt_summary = summarize_samples(markets_rtts_snapshot, stale_threshold_ms=stale_threshold_ms)
 
     return {
         "started_at_utc": started_at.isoformat(timespec="seconds").replace("+00:00", "Z"),
@@ -317,7 +326,7 @@ def measure_live(
         "quote_events": quote_events,
         "clamped_negative_samples": clamped_negative_samples,
         "sse_errors": sse_errors,
-        "markets_errors": markets_errors[0],
+        "markets_errors": markets_errors_snapshot,
         "market_status_events": market_states,
         "overall_quote_age": overall_summary.to_dict(),
         "per_symbol_quote_age": {sym: s.to_dict() for sym, s in per_symbol_summary.items()},

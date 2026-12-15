@@ -5,6 +5,7 @@ Tamamen internetsiz ve deterministiktir; canlı Binance ya da çalışan backend
 
 import json
 import sys
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -87,6 +88,7 @@ def test_measure_live_with_mock_transport_tracks_clamps_and_markets_errors():
     )
 
     markets_calls = 0
+    two_probes_done = threading.Event()
 
     def probe_handler(request: httpx.Request) -> httpx.Response:
         nonlocal markets_calls
@@ -96,11 +98,14 @@ def test_measure_live_with_mock_transport_tracks_clamps_and_markets_errors():
             markets_calls += 1
             if markets_calls == 1:
                 return httpx.Response(503, json={"error": {"code": "TEMP"}})
+            two_probes_done.set()
             return httpx.Response(200, json=[{"symbol": "BTCUSDT"}])
         return httpx.Response(404)
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/stream"
+        # Deterministik: yoklama iş parçacığı en az bir 503 + bir 200 görene kadar bekle
+        assert two_probes_done.wait(timeout=2.0)
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
@@ -121,6 +126,7 @@ def test_measure_live_with_mock_transport_tracks_clamps_and_markets_errors():
     assert result["clamped_negative_samples"] == 1
     assert result["sse_errors"] == 0
     assert result["markets_errors"] >= 1
+    assert result["markets_http_rtt"]["count"] >= 1
     assert result["per_symbol_quote_age"]["BTCUSDT"]["count"] == 2
     assert len(result["market_status_events"]) == 1
 
