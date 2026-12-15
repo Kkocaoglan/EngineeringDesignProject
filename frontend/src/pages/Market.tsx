@@ -5,6 +5,12 @@ import { useLanguage } from "../context/languageContextDef";
 import { useLiveStream } from "../hooks/useLiveStream";
 import { formatPrice as fmt } from "../utils/format";
 import {
+  isCoinClosed as checkCoinClosed,
+  mergeMarketRows,
+  type CoinRow as Coin,
+  type MarketRow,
+} from "../utils/marketState";
+import {
   STEP_SIZES,
   calcPreview,
   digitsOf,
@@ -69,21 +75,13 @@ async function submitOrder(body: object, key: string, onChecking: () => void): P
 }
 
 /* ---------- Market sayfası ---------- */
-type MarketRow = {
-  symbol: string;
-  bid: string | null;
-  ask: string | null;
-  spread: string | null;
-  received_at: string | null;
-  tradeable: boolean;
-};
-type Coin = MarketRow & { dir: "up" | "down" | null; tick: number };
 
 export default function Market() {
   const { user, refreshMe } = useAuth();
   const { lang } = useLanguage();
   const en = lang === "en";
   const [coins, setCoins] = useState<Coin[]>([]);
+  const [marketsError, setMarketsError] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [cash, setCash] = useState<string | null>(user?.cash ?? null);
 
@@ -107,11 +105,15 @@ export default function Market() {
   }, [user?.cash]);
 
   // Canlı SSE veri akışı (Rehber 2.5 & 2.10 - useLiveStream)
-  const { status, isLive, symbolsClosed, setStatus } = useLiveStream((quotes) => {
-    setCoins((prev) =>
-      prev.map((c) => {
+  const { status, isLive, symbolsClosed, hasMarketStatus } = useLiveStream((quotes) => {
+    if (quotes.length === 0) return;
+    setMarketsError(false);
+    setCoins((prev) => {
+      const seen = new Set<string>();
+      const updated = prev.map((c) => {
         const q = quotes.find((x) => x.symbol === c.symbol);
         if (!q) return c;
+        seen.add(c.symbol);
         let { dir, tick } = c;
         // Yön karşılaştırması Decimal ile
         if (c.bid !== null && !new Decimal(q.bid).eq(c.bid)) {
@@ -124,36 +126,81 @@ export default function Market() {
           ask: q.ask,
           received_at: q.received_at,
           spread: new Decimal(q.ask).minus(q.bid).toFixed(),
+          tradeable: true,
           dir,
           tick,
         };
-      })
-    );
+      });
+
+      // İlk /markets henüz gelmediyse veya hata verdiyse SSE'den gelen sembollerle tabloyu doldur
+      for (const q of quotes) {
+        if (!seen.has(q.symbol) && !updated.some((c) => c.symbol === q.symbol)) {
+          updated.push({
+            symbol: q.symbol,
+            bid: q.bid,
+            ask: q.ask,
+            spread: new Decimal(q.ask).minus(q.bid).toFixed(),
+            received_at: q.received_at,
+            tradeable: true,
+            dir: null,
+            tick: 0,
+          });
+        }
+      }
+      return updated;
+    });
   });
 
-  // Fiyatlar backend'den: ilk liste
+  // Fiyatlar backend'den: ilk liste (401/403'te durur, 5xx/ağ hatasında artan aralıkla dener)
   useEffect(() => {
+    const RETRY_DELAYS_MS = [2000, 4000, 8000, 30000];
     let alive = true;
+    let attempt = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
 
-    fetch("/api/markets")
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((rows: MarketRow[]) => {
-        if (alive && Array.isArray(rows)) {
-          setCoins(rows.map((r) => ({ ...r, dir: null, tick: 0 })));
-        }
-      })
-      .catch(() => {
-        if (alive) setStatus("Piyasa verisi alınamadı");
-      });
+    const fetchMarkets = () => {
+      controller = new AbortController();
+      fetch("/api/markets", { signal: controller.signal })
+        .then(async (r) => {
+          if (r.status === 401 || r.status === 403) {
+            throw new Error("AUTH_STOP");
+          }
+          if (!r.ok) {
+            throw new Error("RETRYABLE");
+          }
+          return (await r.json()) as MarketRow[];
+        })
+        .then((rows) => {
+          if (!alive || !Array.isArray(rows)) return;
+          attempt = 0;
+          setMarketsError(false);
+          setCoins((prev) => mergeMarketRows(rows, prev));
+        })
+        .catch((err: unknown) => {
+          if (!alive || (err instanceof DOMException && err.name === "AbortError")) return;
+          setMarketsError(true);
+          if (err instanceof Error && err.message === "AUTH_STOP") return;
+          const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+          attempt += 1;
+          retryTimer = setTimeout(fetchMarkets, delay);
+        });
+    };
+
+    fetchMarkets();
 
     return () => {
       alive = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      controller?.abort();
     };
-  }, [setStatus]);
+  }, []);
+
+  const isCoinClosed = (coin: Coin) =>
+    checkCoinClosed(coin, isLive, hasMarketStatus, symbolsClosed);
 
   const selectedCoin = coins.find((c) => c.symbol === selected) ?? null;
-  const isSelectedClosed =
-    selectedCoin !== null && (!selectedCoin.tradeable || symbolsClosed.includes(selectedCoin.symbol));
+  const isSelectedClosed = selectedCoin !== null && isCoinClosed(selectedCoin);
   const isSelectedTradeable = Boolean(selectedCoin && isLive && !isSelectedClosed);
   // Alışta ask, satışta bid (string olarak, sözleşme gereği)
   const livePrice = selectedCoin ? (side === "BUY" ? selectedCoin.ask : selectedCoin.bid) : null;
@@ -251,7 +298,7 @@ export default function Market() {
                     : null;
                 const d = digitsOf(coin.symbol);
                 const effect = coin.dir ? `flash-${coin.dir} price-${coin.dir}` : "";
-                const coinClosed = !coin.tradeable || symbolsClosed.includes(coin.symbol);
+                const coinClosed = isCoinClosed(coin);
 
                 return (
                   <tr
@@ -293,7 +340,15 @@ export default function Market() {
               })}
               {coins.length === 0 && (
                 <tr>
-                  <td colSpan={5}>{en ? "Loading market data..." : "Piyasa verisi yükleniyor..."}</td>
+                  <td colSpan={5}>
+                    {marketsError
+                      ? en
+                        ? "Failed to load market data, retrying..."
+                        : "Piyasa verisi alınamadı, yeniden deneniyor..."
+                      : en
+                        ? "Loading market data..."
+                        : "Piyasa verisi yükleniyor..."}
+                  </td>
                 </tr>
               )}
             </tbody>
