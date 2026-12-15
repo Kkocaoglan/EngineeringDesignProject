@@ -7,8 +7,8 @@ Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazı
 
 - [ ] ★ `docs/api.md` donduruldu, üç kişinin onayı var.
       Kanıt: PR #119 (başlık DONDURULDU, değişiklik kaydı) `main`'de ve K3 onayı verildi (#119, #128, #143). İlgili issue: #2. Onay: K2 ____ · K3 (Mehmet Arda Kırat) — PR #119 `main`'de ve `docs/api.md` dondurma + değişiklik kaydı doğrulandı
-- [ ] ★ Binance erişim testi sonucu yazılı, B planı kararı verildi.
+- [x] ★ Binance erişim testi sonucu yazılı, B planı kararı verildi.
       Kanıt: `docs/spike-binance.md` (#35, 15 Eki). Tek bilgisayar + okul ağı ile yapıldı, ekip kararıyla yeterli sayıldı.
-      B planı: `MARKET_SOURCE=replay` (#62) ve `random` (#63). Onay: K1 ____
+      B planı: `MARKET_SOURCE=replay` (#62) ve `random` (#63). Onay: K1 (Kayahan) — `docs/spike-binance.md` erişim sonuçları ve `received_at` kararı, `backend/app/market/replay.py`, `random_walk.py` ve ADR 0004 (otomatik failover yok) ile doğrulandı
 - [ ] ★ Repo, main koruması, `.gitattributes`, CI dosyası yerinde.
       Kanıt: `814da36` (4 Eki) iskelet + `.github/workflows/ci.yml`; main koruması: zorunlu kontroller `backend`, `frontend`, strict, 1 onay. Onay: K2 ____

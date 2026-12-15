@@ -5,7 +5,7 @@ Kural (Ek Rehber v1.1 §7): maddeyi sahibi değil çapraz inceleyen onaylar (K1 
 Bu dosyayı K1 kanıtlarla hazırladı; "onay" alanlarını kontrol eden kişi doldurur.
 Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazıldı.
 
-- [ ] ★ 10 senaryo CI'da yeşil (scenarios.csv). Kanıt: `test_money_scenarios.py` (#112, #94) + CI linki ____ · Onay: K1 ____
+- [x] ★ 10 senaryo CI'da yeşil (scenarios.csv). Kanıt: `test_money_scenarios.py` (#112, #94; `test_scenarios_csv_has_ten_distinct_scenarios` + 10 parametreli `test_money_accuracy_scenario`) + CI linki https://github.com/Kkocaoglan/EngineeringDesignProject/actions/runs/49592688611 (`1f70085`, backend `pytest -q`: `450 passed`) · Onay: K1 (Kayahan) — `scenarios.csv` 10 senaryo, testler filtresiz `pytest -q` adımında yeşil
 - [ ] ★ Ekip dışı biri README ile 15 dakikada kurdu. Kanıt: kişi, süre, notlar ____ · Onay: K2 ____
 - [ ] ★ Demo provası 8 dakikanın altında, `v1.0.0` etiketinden ve `seed_demo` ile. Kanıt: süre ____, senaryo #93, etiket #89 · Onay: K1 ____
 - [ ] Rapor tek dosyada, yazarlar belli; `saatler.md` dolu; bilinen sınırlamalar yazılı. Kanıt: #98 · Onay: K2 ____
