@@ -42,7 +42,7 @@ from app.orders.rules import (
     price_fill,
     request_hash,
 )
-from app.stream.broadcaster import notify_portfolio_updated
+from app.stream.broadcaster import notify_order_updated, notify_portfolio_updated
 
 OrderType = Literal["MARKET", "LIMIT", "STOP"]
 MAX_OPEN_ORDERS = 20
@@ -494,6 +494,7 @@ async def cancel_order(session: AsyncSession, user_id: uuid.UUID,
         await session.flush()
         result = _order_item(order, None)
     notify_portfolio_updated(user_id)
+    notify_order_updated(user_id, result)
     return result
 
 
