@@ -18,6 +18,7 @@ import {
 } from "../utils/format";
 import type { AlertEventPayload, OrderEventPayload } from "../utils/notifications";
 import {
+  applyQuoteUpdates,
   isCoinClosed as checkCoinClosed,
   mergeMarketRows,
   type CoinRow as Coin,
@@ -96,7 +97,7 @@ export default function Market() {
   const { lang } = useLanguage();
   const en = lang === "en";
   const [coins, setCoins] = useState<Coin[]>([]);
-  const [marketsError, setMarketsError] = useState(false);
+  const [marketsError, setMarketsError] = useState<"retry" | "auth" | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [cash, setCash] = useState<string | null>(user?.available_cash ?? user?.cash ?? null);
 
@@ -198,48 +199,8 @@ export default function Market() {
   // Canlı SSE veri akışı (Rehber 2.5 & 2.10 - useLiveStream)
   const { status, isLive, symbolsClosed, hasMarketStatus } = useLiveStream((quotes) => {
     if (quotes.length === 0) return;
-    setMarketsError(false);
-    setCoins((prev) => {
-      const seen = new Set<string>();
-      const updated = prev.map((c) => {
-        const q = quotes.find((x) => x.symbol === c.symbol);
-        if (!q) return c;
-        seen.add(c.symbol);
-        let { dir, tick } = c;
-        // Yön karşılaştırması Decimal ile
-        if (c.bid !== null && !new Decimal(q.bid).eq(c.bid)) {
-          dir = new Decimal(q.bid).gt(c.bid) ? "up" : "down";
-          tick = c.tick + 1;
-        }
-        return {
-          ...c,
-          bid: q.bid,
-          ask: q.ask,
-          received_at: q.received_at,
-          spread: new Decimal(q.ask).minus(q.bid).toFixed(),
-          tradeable: true,
-          dir,
-          tick,
-        };
-      });
-
-      // İlk /markets henüz gelmediyse veya hata verdiyse SSE'den gelen sembollerle tabloyu doldur
-      for (const q of quotes) {
-        if (!seen.has(q.symbol) && !updated.some((c) => c.symbol === q.symbol)) {
-          updated.push({
-            symbol: q.symbol,
-            bid: q.bid,
-            ask: q.ask,
-            spread: new Decimal(q.ask).minus(q.bid).toFixed(),
-            received_at: q.received_at,
-            tradeable: true,
-            dir: null,
-            tick: 0,
-          });
-        }
-      }
-      return updated;
-    });
+    setMarketsError(null);
+    setCoins((prev) => applyQuoteUpdates(prev, quotes));
   });
 
   // Fiyatlar backend'den: ilk liste (401/403'te durur, 5xx/ağ hatasında artan aralıkla dener)
@@ -265,13 +226,16 @@ export default function Market() {
         .then((rows) => {
           if (!alive || !Array.isArray(rows)) return;
           attempt = 0;
-          setMarketsError(false);
+          setMarketsError(null);
           setCoins((prev) => mergeMarketRows(rows, prev));
         })
         .catch((err: unknown) => {
           if (!alive || (err instanceof DOMException && err.name === "AbortError")) return;
-          setMarketsError(true);
-          if (err instanceof Error && err.message === "AUTH_STOP") return;
+          if (err instanceof Error && err.message === "AUTH_STOP") {
+            setMarketsError("auth");
+            return;
+          }
+          setMarketsError("retry");
           const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
           attempt += 1;
           retryTimer = setTimeout(fetchMarkets, delay);
@@ -472,7 +436,7 @@ export default function Market() {
       </div>
 
       <div className="market-notice">
-        {isLive ? "🟢" : status === "Bağlanıyor..." ? "🟡" : "🔴"}{" "}
+        {isLive ? "🟢" : status === "Bağlanıyor..." || status === "Yeniden bağlanıyor..." ? "🟡" : "🔴"}{" "}
         {en
           ? `Stream status: ${isLive ? "Live connection active" : status}. ${
               !isLive ? "Live price feed disconnected." : "Select a coin from the table to place an order."
@@ -564,13 +528,17 @@ export default function Market() {
               {coins.length === 0 && (
                 <tr>
                   <td colSpan={6}>
-                    {marketsError
+                    {marketsError === "auth"
                       ? en
-                        ? "Failed to load market data, retrying..."
-                        : "Piyasa verisi alınamadı, yeniden deneniyor..."
-                      : en
-                        ? "Loading market data..."
-                        : "Piyasa verisi yükleniyor..."}
+                        ? "Authorization required to load market data."
+                        : "Piyasa verisi için oturum veya yetki gerekli."
+                      : marketsError === "retry"
+                        ? en
+                          ? "Failed to load market data, retrying..."
+                          : "Piyasa verisi alınamadı, yeniden deneniyor..."
+                        : en
+                          ? "Loading market data..."
+                          : "Piyasa verisi yükleniyor..."}
                   </td>
                 </tr>
               )}
