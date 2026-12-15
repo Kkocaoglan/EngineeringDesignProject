@@ -59,6 +59,12 @@ Body: {"symbol":"BTCUSDT","side":"BUY","quantity":"0.01","expected_price":"10001
       quantity ve expected_price STRING (JSON sayı gönderilirse 422). expected_price opsiyonel,
       K2 her zaman önizlemedeki ask (alış) / bid (satış) değerini gönderir.
       quantity ve expected_price en fazla 12 tam, 8 ondalık hane kabul eder (yalnızca ASCII rakamlar; uymazsa 422).
+      Tutar ile alım: quantity yerine "quote_amount":"100" (USDT, string) gönderilebilir; yalnızca
+      MARKET BUY için geçerlidir ve quantity ile birlikte gönderilemez (ikisinden tam biri zorunlu).
+      Miktar, fiyat alındıktan sonra hesaplanır: stepSize'a aşağı yuvarlanır, tutar + komisyon
+      quote_amount'u aşmaz; cevaptaki quantity gerçekleşen miktardır. SELL, LIMIT, STOP ile
+      gönderilirse ya da ikisi birden/hiçbiri yoksa 422 VALIDATION_ERROR; minNotional altı
+      422 FILTER_VIOLATION, bakiye yetmezse 422 INSUFFICIENT_FUNDS.
       Miktar stepSize'a AŞAĞI yuvarlanır; cevaptaki quantity gerçekleşen miktardır.
 → 201 {"order_id":"...","trade_id":"...","symbol":"BTCUSDT","side":"BUY",
        "fill_price":"100010.00000000","quantity":"0.01000000","fee":"1.00010000",
