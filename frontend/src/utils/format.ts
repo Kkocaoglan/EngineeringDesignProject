@@ -1,6 +1,8 @@
 import Decimal from "decimal.js";
 import { STEP_SIZES } from "./orderPreview";
 
+const MAX_TRANSFER_AMOUNT = new Decimal("1000000");
+
 /** Para değerini binlik ayırıcı ve sabit ondalık basamakla biçimlendirir (decimal.js). */
 export function formatMoney(s: string, digits = 2): string {
   try {
@@ -24,7 +26,12 @@ export function formatQty(s: string): string {
 
 /** Piyasa fiyatını istenen ondalık basamakla gösterir; boşsa "—" döner. */
 export function formatPrice(value: string | null, digits = 2): string {
-  return value === null ? "—" : new Decimal(value).toFixed(digits);
+  if (value === null) return "—";
+  try {
+    return new Decimal(value).toFixed(digits);
+  } catch {
+    return value;
+  }
 }
 
 /** Sadece renk için işaret bakılır; K/Z hesaplanmaz. */
@@ -56,4 +63,67 @@ export function calcTradeTotal(side: "BUY" | "SELL", notional: string, fee: stri
   const n = new Decimal(notional);
   const f = new Decimal(fee);
   return side === "BUY" ? n.plus(f) : n.minus(f);
+}
+
+/** Açık LIMIT BUY emirlerinde ayrılmış tutarı hesaplar (`cash - available_cash`). */
+export function calcReservedCash(
+  cash?: string | null,
+  availableCash?: string | null
+): Decimal | null {
+  if (!cash || !availableCash) return null;
+  try {
+    const reserved = new Decimal(cash).minus(availableCash);
+    return reserved.gt(0) ? reserved : null;
+  } catch {
+    return null;
+  }
+}
+
+export type TransferValidation =
+  | { valid: true; normalized: string }
+  | { valid: false; error: string };
+
+/**
+ * Cüzdan yatırma/çekme tutarını sözleşmeye (#122) göre `decimal.js` ile doğrular:
+ * 0 < tutar <= 1.000.000, en fazla 12 tam + 8 ondalık hane, çekmede <= available_cash.
+ */
+export function validateTransferAmount(
+  raw: string,
+  kind: "DEPOSIT" | "WITHDRAW",
+  availableCash?: string | null
+): TransferValidation {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: false, error: "Tutar girin." };
+  }
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+    return { valid: false, error: "Geçerli bir pozitif tutar girin." };
+  }
+  const [intPart, fracPart = ""] = trimmed.split(".");
+  if (intPart.replace(/^0+/, "").length > 12 || fracPart.length > 8) {
+    return { valid: false, error: "Tutar en fazla 12 tam ve 8 ondalık basamak olabilir." };
+  }
+  let amount: Decimal;
+  try {
+    amount = new Decimal(trimmed);
+  } catch {
+    return { valid: false, error: "Geçerli bir tutar girin." };
+  }
+  if (amount.lte(0)) {
+    return { valid: false, error: "Tutar sıfırdan büyük olmalıdır." };
+  }
+  if (amount.gt(MAX_TRANSFER_AMOUNT)) {
+    return { valid: false, error: "Tek seferde en fazla 1,000,000 USDT işlem yapılabilir." };
+  }
+  if (kind === "WITHDRAW" && availableCash != null) {
+    try {
+      const avail = new Decimal(availableCash);
+      if (amount.gt(avail)) {
+        return { valid: false, error: "Yetersiz kullanılabilir bakiye." };
+      }
+    } catch {
+      /* backend yine doğrular */
+    }
+  }
+  return { valid: true, normalized: amount.toFixed(8) };
 }

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  calcReservedCash,
   calcTradeTotal,
   formatMoney,
   formatPrice,
   formatQty,
   isDustPosition,
   signClass,
+  validateTransferAmount,
 } from "./format";
 
 describe("formatMoney (para biçimlendirme)", () => {
@@ -30,8 +32,9 @@ describe("formatQty ve formatPrice", () => {
     expect(formatQty("1.50000000")).toBe("1.5");
   });
 
-  it("fiyat null ise tire, dolu ise istenen basamakla string döner", () => {
+  it("fiyat null ise tire, geçersiz metinde ham değer, dolu ise istenen basamakla string döner", () => {
     expect(formatPrice(null)).toBe("—");
+    expect(formatPrice("gecersiz")).toBe("gecersiz");
     expect(formatPrice("0.51234", 4)).toBe("0.5123");
     expect(formatPrice("100010", 2)).toBe("100010.00");
   });
@@ -62,13 +65,41 @@ describe("isDustPosition (satılamayan kırıntı tespiti)", () => {
 });
 
 describe("calcTradeTotal (işlem geçmişi toplam hesabı)", () => {
-  it("alış işleminde tutara komisyonu hassasiyet kaybı olmadan ekler", () => {
-    const total = calcTradeTotal("BUY", "1000.10000000", "1.00010000");
-    expect(total.toFixed(4)).toBe("1001.1001");
+  it("alış işleminde 0.1 + 0.2 gibi float hatalarına düşmeden kesin toplam hesaplar", () => {
+    expect(calcTradeTotal("BUY", "1000.10000000", "1.00010000").toFixed(4)).toBe("1001.1001");
+    expect(calcTradeTotal("BUY", "0.1", "0.2").toFixed()).toBe("0.3");
   });
 
   it("satış işleminde tutardan komisyonu hassasiyet kaybı olmadan çıkarır", () => {
     const total = calcTradeTotal("SELL", "1000.00000000", "1.00000000");
     expect(total.toFixed(4)).toBe("999.0000");
+  });
+});
+
+describe("calcReservedCash ve validateTransferAmount (#127)", () => {
+  it("cash > available_cash iken ayrılmış tutarı Decimal ile döner, eşitse null döner", () => {
+    const reserved = calcReservedCash("10000.00000000", "9049.05000000");
+    expect(reserved?.toFixed(2)).toBe("950.95");
+    expect(calcReservedCash("10000.00000000", "10000.00000000")).toBeNull();
+    expect(calcReservedCash(undefined, "10000")).toBeNull();
+  });
+
+  it("geçerli yatırma/çekme tutarını 8 ondalıklı string olarak onaylar", () => {
+    expect(validateTransferAmount("500.25", "DEPOSIT")).toEqual({
+      valid: true,
+      normalized: "500.25000000",
+    });
+    expect(validateTransferAmount("200", "WITHDRAW", "500.00000000")).toEqual({
+      valid: true,
+      normalized: "200.00000000",
+    });
+  });
+
+  it("sıfır, negatif, 1 milyon üstü, 8 ondalıktan uzun veya bakiyeyi aşan tutarı reddeder", () => {
+    expect(validateTransferAmount("0", "DEPOSIT").valid).toBe(false);
+    expect(validateTransferAmount("-50", "DEPOSIT").valid).toBe(false);
+    expect(validateTransferAmount("1000001", "DEPOSIT").valid).toBe(false);
+    expect(validateTransferAmount("1.123456789", "DEPOSIT").valid).toBe(false);
+    expect(validateTransferAmount("600", "WITHDRAW", "500.00000000").valid).toBe(false);
   });
 });

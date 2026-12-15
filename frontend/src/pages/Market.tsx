@@ -1,16 +1,30 @@
 import { useEffect, useRef, useState } from "react";
 import Decimal from "decimal.js";
+import { ApiError, api, type OpenOrder, type PriceAlert } from "../api/client";
+import { AlertModal } from "../components/AlertModal";
+import {
+  ALERT_TRIGGERED_EVENT,
+  ORDER_UPDATED_EVENT,
+} from "../components/LiveNotifications";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/languageContextDef";
 import { useLiveStream } from "../hooks/useLiveStream";
-import { formatPrice as fmt } from "../utils/format";
+import {
+  calcReservedCash,
+  formatMoney,
+  formatPrice as fmt,
+  formatQty,
+} from "../utils/format";
+import type { AlertEventPayload, OrderEventPayload } from "../utils/notifications";
 import {
   STEP_SIZES,
+  buildOrderPayload,
   calcPreview,
   digitsOf,
   formatOrderSuccess as successText,
   getOrderErrorMessage,
   type OrderOk,
+  type OrderType,
 } from "../utils/orderPreview";
 
 /* ---------- Ayarlar ---------- */
@@ -85,17 +99,29 @@ export default function Market() {
   const en = lang === "en";
   const [coins, setCoins] = useState<Coin[]>([]);
   const [now, setNow] = useState(() => Date.now());
-  const [cash, setCash] = useState<string | null>(user?.cash ?? null);
+  const [cash, setCash] = useState<string | null>(user?.available_cash ?? user?.cash ?? null);
 
   // Emir paneli
   const [selected, setSelected] = useState<string | null>("BTCUSDT");
+  const [orderType, setOrderType] = useState<OrderType>("MARKET");
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [quantity, setQuantity] = useState("");
+  const [targetPrice, setTargetPrice] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const keyRef = useRef(crypto.randomUUID());
+
+  // Açık emirler ve fiyat alarmları (#127)
+  const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
+  const [orderActionError, setOrderActionError] = useState("");
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+
+  const [alerts, setAlerts] = useState<PriceAlert[]>([]);
+  const [alertActionError, setAlertActionError] = useState("");
+  const [cancellingAlertId, setCancellingAlertId] = useState<string | null>(null);
+  const [alertModalSymbol, setAlertModalSymbol] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -103,8 +129,64 @@ export default function Market() {
   }, []);
 
   useEffect(() => {
-    if (user?.cash) setCash(user.cash);
-  }, [user?.cash]);
+    const nextCash = user?.available_cash ?? user?.cash ?? null;
+    if (nextCash !== null) setCash(nextCash);
+  }, [user?.available_cash, user?.cash]);
+
+  // Açık emirleri ve alarmları yükle; SSE olaylarıyla canlı güncelle
+  useEffect(() => {
+    let alive = true;
+    api
+      .listOrders("OPEN")
+      .then((rows) => {
+        if (alive && Array.isArray(rows)) setOpenOrders(rows);
+      })
+      .catch(() => {
+        /* backend henüz bu ucu açmadıysa sessiz geç */
+      });
+
+    api
+      .listAlerts()
+      .then((rows) => {
+        if (alive && Array.isArray(rows)) setAlerts(rows);
+      })
+      .catch(() => {
+        /* backend henüz bu ucu açmadıysa sessiz geç */
+      });
+
+    const onOrderUpdated = (ev: Event) => {
+      const updated = (ev as CustomEvent<OrderEventPayload>).detail;
+      if (!updated) return;
+      setOpenOrders((prev) => {
+        if (updated.status === "OPEN") {
+          return prev.some((o) => o.order_id === updated.order_id)
+            ? prev.map((o) => (o.order_id === updated.order_id ? updated : o))
+            : [updated, ...prev];
+        }
+        return prev.filter((o) => o.order_id !== updated.order_id);
+      });
+    };
+
+    const onAlertTriggered = (ev: Event) => {
+      const triggered = (ev as CustomEvent<AlertEventPayload>).detail;
+      if (!triggered) return;
+      setAlerts((prev) => {
+        const exists = prev.some((a) => a.id === triggered.id);
+        return exists
+          ? prev.map((a) => (a.id === triggered.id ? triggered : a))
+          : [triggered, ...prev];
+      });
+    };
+
+    window.addEventListener(ORDER_UPDATED_EVENT, onOrderUpdated);
+    window.addEventListener(ALERT_TRIGGERED_EVENT, onAlertTriggered);
+
+    return () => {
+      alive = false;
+      window.removeEventListener(ORDER_UPDATED_EVENT, onOrderUpdated);
+      window.removeEventListener(ALERT_TRIGGERED_EVENT, onAlertTriggered);
+    };
+  }, []);
 
   // Canlı SSE veri akışı (Rehber 2.5 & 2.10 - useLiveStream)
   const { status, isLive, symbolsClosed, setStatus } = useLiveStream((quotes) => {
@@ -156,29 +238,50 @@ export default function Market() {
     selectedCoin !== null && (!selectedCoin.tradeable || symbolsClosed.includes(selectedCoin.symbol));
   const isSelectedTradeable = Boolean(selectedCoin && isLive && !isSelectedClosed);
   // Alışta ask, satışta bid (string olarak, sözleşme gereği)
-  const livePrice = selectedCoin ? (side === "BUY" ? selectedCoin.ask : selectedCoin.bid) : null;
+  const effectiveSide: "BUY" | "SELL" = orderType === "STOP" ? "SELL" : side;
+  const livePrice = selectedCoin ? (effectiveSide === "BUY" ? selectedCoin.ask : selectedCoin.bid) : null;
+  const previewPrice = orderType === "MARKET" ? livePrice : targetPrice.trim() || null;
+  const reservedCash = calcReservedCash(user?.cash, user?.available_cash);
   const preview =
-    selectedCoin && livePrice !== null
-      ? calcPreview(side, livePrice, quantity, STEP_SIZES[selectedCoin.symbol] ?? "0.00001", cash)
+    selectedCoin && previewPrice !== null
+      ? calcPreview(
+          effectiveSide,
+          previewPrice,
+          quantity,
+          STEP_SIZES[selectedCoin.symbol] ?? "0.00001",
+          cash
+        )
       : null;
 
   function selectCoin(symbol: string) {
     setSelected(symbol);
     setQuantity("");
+    setTargetPrice("");
     setError("");
     setSuccess("");
     keyRef.current = crypto.randomUUID(); // her form açılışında yeni anahtar
   }
 
+  function changeOrderType(next: OrderType) {
+    setOrderType(next);
+    if (next === "STOP") {
+      setSide("SELL");
+    }
+    setError("");
+    setSuccess("");
+    keyRef.current = crypto.randomUUID();
+  }
+
   async function handleSubmit() {
+    const needsLiveMarket = orderType === "MARKET";
     if (
       submitting ||
-      !isLive ||
-      !isSelectedTradeable ||
+      (needsLiveMarket && (!isLive || !isSelectedTradeable)) ||
       !preview ||
       preview.tooSmall ||
+      preview.insufficient ||
       !selectedCoin ||
-      livePrice === null
+      previewPrice === null
     ) {
       return;
     }
@@ -186,16 +289,17 @@ export default function Market() {
     setError("");
     setSuccess("");
 
-    const result = await submitOrder(
-      {
-        symbol: selectedCoin.symbol,
-        side,
-        quantity: preview.qty.toFixed(preview.dec), // string
-        expected_price: livePrice,                  // string
-      },
-      keyRef.current,
-      () => setChecking(true)
-    );
+    const payload = buildOrderPayload({
+      symbol: selectedCoin.symbol,
+      side: effectiveSide,
+      type: orderType,
+      quantity: preview.qty.toFixed(preview.dec), // string
+      expectedPrice: livePrice,
+      limitPrice: orderType === "LIMIT" ? targetPrice.trim() : null,
+      stopPrice: orderType === "STOP" ? targetPrice.trim() : null,
+    });
+
+    const result = await submitOrder(payload, keyRef.current, () => setChecking(true));
 
     setChecking(false);
     setSubmitting(false);
@@ -203,7 +307,28 @@ export default function Market() {
     if (result.ok) {
       keyRef.current = crypto.randomUUID();
       setQuantity("");
-      setCash(result.data.cash_after);
+      if (orderType !== "MARKET") {
+        setTargetPrice("");
+      }
+      if (result.data.cash_after) {
+        setCash(result.data.cash_after);
+      }
+      if (result.data.status === "OPEN" && result.data.order_id) {
+        const createdOrder: OpenOrder = {
+          order_id: result.data.order_id,
+          status: "OPEN",
+          type: result.data.type ?? orderType,
+          side: result.data.side ?? effectiveSide,
+          symbol: result.data.symbol,
+          quantity: result.data.quantity,
+          limit_price: result.data.limit_price ?? (orderType === "LIMIT" ? targetPrice.trim() : null),
+          stop_price: result.data.stop_price ?? (orderType === "STOP" ? targetPrice.trim() : null),
+          reject_reason: null,
+          trade_id: null,
+          created_at: result.data.created_at ?? "",
+        };
+        setOpenOrders((prev) => [createdOrder, ...prev.filter((o) => o.order_id !== createdOrder.order_id)]);
+      }
       setSuccess(successText(result.data));
       refreshMe();
     } else {
@@ -212,6 +337,51 @@ export default function Market() {
       setError(result.message);
     }
   }
+
+  async function handleCancelOrder(orderId: string) {
+    setCancellingOrderId(orderId);
+    setOrderActionError("");
+    try {
+      await api.cancelOrder(orderId);
+      setOpenOrders((prev) => prev.filter((o) => o.order_id !== orderId));
+      refreshMe();
+    } catch (err) {
+      setOrderActionError(
+        err instanceof ApiError
+          ? err.message
+          : en
+            ? "Could not cancel order."
+            : "Emir iptal edilemedi."
+      );
+    } finally {
+      setCancellingOrderId(null);
+    }
+  }
+
+  async function handleCancelAlert(alertId: string) {
+    setCancellingAlertId(alertId);
+    setAlertActionError("");
+    try {
+      await api.cancelAlert(alertId);
+      setAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    } catch (err) {
+      setAlertActionError(
+        err instanceof ApiError
+          ? err.message
+          : en
+            ? "Could not cancel alert."
+            : "Alarm iptal edilemedi."
+      );
+    } finally {
+      setCancellingAlertId(null);
+    }
+  }
+
+  const alertModalCoin = alertModalSymbol
+    ? coins.find((c) => c.symbol === alertModalSymbol) ?? null
+    : null;
+  const activeAlerts = alerts.filter((a) => a.status === "ACTIVE");
+  const triggeredAlerts = alerts.filter((a) => a.status === "TRIGGERED");
 
   return (
     <section className="market-page">
@@ -241,6 +411,7 @@ export default function Market() {
                 <th>{en ? "Sell (bid)" : "Satış (bid)"}</th>
                 <th>Spread</th>
                 <th>{en ? "Last update" : "Son güncelleme"}</th>
+                <th>{en ? "Alert" : "Alarm"}</th>
               </tr>
             </thead>
             <tbody>
@@ -288,12 +459,30 @@ export default function Market() {
                         </span>
                       ) : null}
                     </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="alert-bell-btn"
+                        aria-label={
+                          en
+                            ? `Set price alert for ${coin.symbol.replace("USDT", "")}`
+                            : `${coin.symbol.replace("USDT", "")} fiyat alarmı kur`
+                        }
+                        title={en ? "Set price alert" : "Fiyat alarmı kur"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAlertModalSymbol(coin.symbol);
+                        }}
+                      >
+                        🔔
+                      </button>
+                    </td>
                   </tr>
                 );
               })}
               {coins.length === 0 && (
                 <tr>
-                  <td colSpan={5}>{en ? "Loading market data..." : "Piyasa verisi yükleniyor..."}</td>
+                  <td colSpan={6}>{en ? "Loading market data..." : "Piyasa verisi yükleniyor..."}</td>
                 </tr>
               )}
             </tbody>
@@ -306,24 +495,62 @@ export default function Market() {
               {selectedCoin.symbol.replace("USDT", "/USDT")} {en ? "Order" : "emri"}
             </h2>
 
+            <div className="order-type-tabs" role="tablist" aria-label={en ? "Order type" : "Emir türü"}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={orderType === "MARKET"}
+                className={`order-type-btn ${orderType === "MARKET" ? "active" : ""}`}
+                onClick={() => changeOrderType("MARKET")}
+              >
+                {en ? "Market" : "Piyasa"}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={orderType === "LIMIT"}
+                className={`order-type-btn ${orderType === "LIMIT" ? "active" : ""}`}
+                onClick={() => changeOrderType("LIMIT")}
+              >
+                Limit
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={orderType === "STOP"}
+                className={`order-type-btn ${orderType === "STOP" ? "active" : ""}`}
+                onClick={() => changeOrderType("STOP")}
+              >
+                {en ? "Stop-loss" : "Stop-zarar"}
+              </button>
+            </div>
+
             <div className="order-side-tabs">
               <button
                 type="button"
-                className={`order-side-btn ${side === "BUY" ? "active-buy" : ""}`}
+                className={`order-side-btn ${effectiveSide === "BUY" ? "active-buy" : ""}`}
                 onClick={() => setSide("BUY")}
-                disabled={side === "BUY"}
+                disabled={orderType === "STOP" || effectiveSide === "BUY"}
               >
                 {en ? "Buy" : "Al"}
               </button>
               <button
                 type="button"
-                className={`order-side-btn ${side === "SELL" ? "active-sell" : ""}`}
+                className={`order-side-btn ${effectiveSide === "SELL" ? "active-sell" : ""}`}
                 onClick={() => setSide("SELL")}
-                disabled={side === "SELL"}
+                disabled={effectiveSide === "SELL"}
               >
                 {en ? "Sell" : "Sat"}
               </button>
             </div>
+
+            {orderType === "STOP" && (
+              <p className="order-warning" style={{ marginBottom: 10 }}>
+                {en
+                  ? "Stop-loss orders are available for Sell only."
+                  : "Stop-zarar emri yalnızca satış (Sat) yönünde açılabilir."}
+              </p>
+            )}
 
             <p className="order-meta">
               {en ? "Price" : "Fiyat"}: {fmt(livePrice, digitsOf(selectedCoin.symbol))} USDT
@@ -331,10 +558,37 @@ export default function Market() {
             <p className="order-meta">
               {en ? "Balance" : "Bakiye"}: {cash === null ? "—" : fmt(cash, 2)} USDT
             </p>
+            {reservedCash && (
+              <p className="order-warning" style={{ margin: "-10px 0 12px" }}>
+                {en
+                  ? `${formatMoney(reservedCash.toFixed(2))} USDT reserved in open orders`
+                  : `${formatMoney(reservedCash.toFixed(2))} USDT emirlerde ayrılmış`}
+              </p>
+            )}
+
+            {orderType !== "MARKET" && (
+              <label className="order-field-label">
+                {orderType === "LIMIT"
+                  ? en
+                    ? "Limit Price (USDT)"
+                    : "Limit fiyatı (USDT)"
+                  : en
+                    ? "Stop Price (USDT)"
+                    : "Stop fiyatı (USDT)"}{" "}
+                <input
+                  id="order-target-price"
+                  value={targetPrice}
+                  onChange={(e) => setTargetPrice(e.target.value)}
+                  inputMode="decimal"
+                  placeholder={fmt(livePrice, digitsOf(selectedCoin.symbol))}
+                />
+              </label>
+            )}
 
             <label className="order-field-label">
               {en ? "Quantity" : "Miktar"}{" "}
               <input
+                id="order-quantity"
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
                 inputMode="decimal"
@@ -402,12 +656,11 @@ export default function Market() {
 
             <button
               type="button"
-              className={`order-submit-btn ${side === "BUY" ? "submit-buy" : "submit-sell"}`}
+              className={`order-submit-btn ${effectiveSide === "BUY" ? "submit-buy" : "submit-sell"}`}
               onClick={handleSubmit}
               disabled={
                 submitting ||
-                !isLive ||
-                !isSelectedTradeable ||
+                (orderType === "MARKET" && (!isLive || !isSelectedTradeable)) ||
                 !preview ||
                 preview.tooSmall ||
                 preview.insufficient
@@ -421,9 +674,17 @@ export default function Market() {
                   ? en
                     ? "Submitting..."
                     : "Gönderiliyor..."
-                  : en
-                    ? "Place Order"
-                    : "Emri ver"}
+                  : orderType === "MARKET"
+                    ? en
+                      ? "Place Order"
+                      : "Emri ver"
+                    : orderType === "LIMIT"
+                      ? en
+                        ? "Place Limit Order"
+                        : "Limit Emri Ver"
+                      : en
+                        ? "Place Stop-Loss Order"
+                        : "Stop-Zarar Emri Ver"}
             </button>
 
             {error && <p className="order-error">{error}</p>}
@@ -431,6 +692,156 @@ export default function Market() {
           </div>
         )}
       </div>
+
+      {/* Açık emirlerim (#127) */}
+      <div className="market-sub-section" data-testid="open-orders-section">
+        <h2>{en ? "My Open Orders" : "Açık emirlerim"}</h2>
+        {orderActionError && <p className="order-error">{orderActionError}</p>}
+        <div className="market-table-wrapper">
+          <table className="market-table">
+            <thead>
+              <tr>
+                <th>Coin</th>
+                <th>{en ? "Type" : "Tür"}</th>
+                <th>{en ? "Side" : "Yön"}</th>
+                <th>{en ? "Quantity" : "Miktar"}</th>
+                <th>{en ? "Price (USDT)" : "Fiyat (USDT)"}</th>
+                <th>{en ? "Action" : "İşlem"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {openOrders.map((o) => (
+                <tr key={o.order_id}>
+                  <td>
+                    <strong>{o.symbol.replace("USDT", "/USDT")}</strong>
+                  </td>
+                  <td>{o.type === "STOP" ? (en ? "Stop-loss" : "Stop-zarar") : "Limit"}</td>
+                  <td className={o.side === "BUY" ? "price-up" : "price-down"}>
+                    {o.side === "BUY" ? (en ? "Buy" : "Alış") : en ? "Sell" : "Satış"}
+                  </td>
+                  <td>{formatQty(o.quantity)}</td>
+                  <td>
+                    {formatMoney(o.type === "STOP" ? (o.stop_price ?? "0") : (o.limit_price ?? "0"))}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn-danger-sm"
+                      disabled={cancellingOrderId === o.order_id}
+                      onClick={() => handleCancelOrder(o.order_id)}
+                    >
+                      {cancellingOrderId === o.order_id
+                        ? en
+                          ? "Cancelling..."
+                          : "İptal ediliyor..."
+                        : en
+                          ? "Cancel"
+                          : "İptal"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {openOrders.length === 0 && (
+                <tr>
+                  <td colSpan={6}>
+                    {en ? "No open orders." : "Açık emriniz yok."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Alarmlarım (#127) */}
+      <div className="market-sub-section" data-testid="alerts-section">
+        <h2>{en ? "My Price Alerts" : "Alarmlarım"}</h2>
+        {alertActionError && <p className="order-error">{alertActionError}</p>}
+        <div className="market-table-wrapper">
+          <table className="market-table">
+            <thead>
+              <tr>
+                <th>Coin</th>
+                <th>{en ? "Condition" : "Koşul"}</th>
+                <th>{en ? "Target Price (USDT)" : "Hedef Fiyat (USDT)"}</th>
+                <th>{en ? "Status" : "Durum"}</th>
+                <th>{en ? "Action" : "İşlem"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...activeAlerts, ...triggeredAlerts].map((a) => (
+                <tr key={a.id}>
+                  <td>
+                    <strong>{a.symbol.replace("USDT", "/USDT")}</strong>
+                  </td>
+                  <td>
+                    {a.direction === "ABOVE"
+                      ? en
+                        ? "Rises above"
+                        : "Üstüne çıkınca"
+                      : en
+                        ? "Drops below"
+                        : "Altına inince"}
+                  </td>
+                  <td>{formatMoney(a.price)}</td>
+                  <td>
+                    {a.status === "ACTIVE" ? (
+                      <span className="price-up">{en ? "Active" : "Aktif"}</span>
+                    ) : (
+                      <span style={{ color: "#fbbf24", fontWeight: 600 }}>
+                        {en
+                          ? `Triggered${a.triggered_price ? ` (${formatMoney(a.triggered_price)})` : ""}`
+                          : `Tetiklendi${a.triggered_price ? ` (${formatMoney(a.triggered_price)})` : ""}`}
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    {a.status === "ACTIVE" ? (
+                      <button
+                        type="button"
+                        className="btn-danger-sm"
+                        disabled={cancellingAlertId === a.id}
+                        onClick={() => handleCancelAlert(a.id)}
+                      >
+                        {cancellingAlertId === a.id
+                          ? en
+                            ? "Cancelling..."
+                            : "İptal ediliyor..."
+                          : en
+                            ? "Cancel"
+                            : "İptal"}
+                      </button>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {activeAlerts.length === 0 && triggeredAlerts.length === 0 && (
+                <tr>
+                  <td colSpan={5}>
+                    {en
+                      ? "No price alerts yet. Click the bell icon on any coin row to add one."
+                      : "Henüz fiyat alarmınız yok. Alarm kurmak için coin satırındaki zil butonuna tıklayın."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {alertModalSymbol && (
+        <AlertModal
+          key={alertModalSymbol}
+          symbol={alertModalSymbol}
+          currentBid={alertModalCoin?.bid ?? null}
+          onClose={() => setAlertModalSymbol(null)}
+          onCreated={(created) =>
+            setAlerts((prev) => [created, ...prev.filter((a) => a.id !== created.id)])
+          }
+        />
+      )}
     </section>
   );
 }

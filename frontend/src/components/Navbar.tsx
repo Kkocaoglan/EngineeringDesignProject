@@ -1,8 +1,10 @@
-import type { FC } from "react";
+import { useState, type FC } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/languageContextDef";
 import { useMarketSource } from "../hooks/useLiveStream";
+import { calcReservedCash, formatMoney } from "../utils/format";
+import { WalletModal } from "./WalletModal";
 import Decimal from "decimal.js";
 
 function formatCash(val?: string) {
@@ -21,6 +23,10 @@ export const Navbar: FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const en = lang === "en";
+  const [walletOpen, setWalletOpen] = useState(false);
+
+  const displayCash = user?.available_cash ?? user?.cash;
+  const reservedCash = calcReservedCash(user?.cash, user?.available_cash);
 
   const handleLogout = async () => {
     await logout();
@@ -186,9 +192,30 @@ export const Navbar: FC = () => {
                 </span>
                 <span style={{ color: "#334155" }}>|</span>
                 <strong style={{ color: "#38bdf8", fontVariantNumeric: "tabular-nums" }}>
-                  {formatCash(user.cash)} USDT
+                  {formatCash(displayCash)} USDT
                 </strong>
+                {reservedCash && (
+                  <span
+                    className="navbar-reserved-note"
+                    title={
+                      en
+                        ? `${formatMoney(reservedCash.toFixed(2))} USDT reserved in open orders`
+                        : `${formatMoney(reservedCash.toFixed(2))} USDT emirlerde ayrılmış`
+                    }
+                  >
+                    {en
+                      ? `(${formatMoney(reservedCash.toFixed(2))} USDT reserved)`
+                      : `(${formatMoney(reservedCash.toFixed(2))} USDT emirlerde ayrılmış)`}
+                  </span>
+                )}
               </div>
+              <button
+                type="button"
+                className="navbar-wallet-btn"
+                onClick={() => setWalletOpen(true)}
+              >
+                {en ? "Wallet" : "Cüzdan"}
+              </button>
               <button
                 onClick={handleLogout}
                 style={{
@@ -204,6 +231,7 @@ export const Navbar: FC = () => {
               >
                 {en ? "Log Out" : "Çıkış Yap"}
               </button>
+              {walletOpen && <WalletModal onClose={() => setWalletOpen(false)} />}
             </>
           ) : (
             <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>

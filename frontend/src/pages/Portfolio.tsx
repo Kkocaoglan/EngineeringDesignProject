@@ -34,6 +34,7 @@ type PortfolioData = {
   equity: string;
   realized_pnl: string;
   unrealized_pnl: string;
+  net_deposits?: string;
   valued_at: string;
   positions: Position[];
 };
@@ -359,6 +360,9 @@ export default function Portfolio() {
     ? [
         { label: en ? "Cash (USDT)" : "Nakit (USDT)", value: pf.cash, signed: false },
         { label: en ? "Total Equity (USDT)" : "Toplam değer (USDT)", value: pf.equity, signed: false },
+        ...(pf.net_deposits !== undefined
+          ? [{ label: en ? "Net Deposits (USDT)" : "Yatırılan (USDT)", value: pf.net_deposits, signed: false }]
+          : []),
         { label: en ? "Realized PnL (USDT)" : "Gerçekleşmiş K/Z (USDT)", value: pf.realized_pnl, signed: true },
         { label: en ? "Unrealized PnL (USDT)" : "Gerçekleşmemiş K/Z (USDT)", value: pf.unrealized_pnl, signed: true },
       ]
