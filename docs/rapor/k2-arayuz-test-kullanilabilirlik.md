@@ -35,7 +35,7 @@ Kanıt: `frontend/src/utils/marketState.test.ts`, `frontend/src/hooks/useLiveStr
 Arayüzde para, miktar, spread, komisyon ve bakiye hesaplarında JavaScript `Number`/kayan noktalı aritmetik kullanılmaz; tüm hesaplamalar `decimal.js` ile yapılır (`frontend/src/utils/format.ts`, `frontend/src/utils/orderPreview.ts`).
 
 - **Piyasa tablosu ve önizleme:** Sütun sırası `Alış (ask)` / `Satış (bid)` olarak düzenlenmiştir (#90 / PR #115); XRP 4, diğer semboller 2 ondalıkla biçimlendirilir. Emir önizlemesi adım büyüklüğüne aşağı yuvarlar, %0,1 komisyonu ve kalan bakiyeyi gösterir; yetersiz bakiye veya adım altı miktarda buton kilitlenir.
-- **Idempotent emir ve transfer gönderimi:** Her form açılışında `crypto.randomUUID()` ile üretilen `Idempotency-Key`, 5xx ya da 10 sn zaman aşımı durumunda `1s → 2s → 4s` aralıklarla **aynı anahtarla** tekrar denenir (`Market.tsx`, `client.ts::postIdempotent`); 4xx hatalar kesin kabul edilip Türkçe hata mesajı gösterilir.
+- **Idempotent emir ve transfer gönderimi:** Form/modal açılışında, coin/sekme/emir türü değişiminde ve başarılı ya da kesin (4xx) sonuçlanan her gönderimden sonra `crypto.randomUUID()` ile yenilenen `Idempotency-Key`, 5xx ya da 10 sn zaman aşımı durumunda `1s → 2s → 4s` aralıklarla **aynı anahtarla** tekrar denenir; sonuç belirsiz kalırsa (`UNKNOWN_OUTCOME`) anahtar korunur (`Market.tsx`, `WalletModal.tsx`, `client.ts::postIdempotent`), 4xx hatalarda ise Türkçe hata mesajı gösterilir.
 - **Final özellik ekranları (#127 / PR #134):**
   - **Limit ve Stop-zarar emirleri:** `Market.tsx` içinde `Piyasa | Limit | Stop-zarar` sekmeleri (`STOP` yalnızca `Sat` yönünde), ayrılmış bakiye uyarısı (`calcReservedCash`), `Açık emirlerim` tablosu ve tek tık iptal.
   - **Fiyat alarmları:** Coin satırlarındaki zil butonundan açılan `AlertModal.tsx`, `Alarmlarım` listesi ve `LiveNotifications.tsx` ile köşede canlı bildirim (toast + izin varsa tarayıcı bildirimi).
@@ -50,13 +50,13 @@ Arayüzde para, miktar, spread, komisyon ve bakiye hesaplarında JavaScript `Num
 
 | Test Katmanı | Kapsam | Kanıt |
 |---|---|---|
-| **Vitest birim testleri** | `format`, `orderPreview`, `marketState`, `notifications`, `client` (`main`'de **47 test**); `useLiveStream` + `applyQuoteUpdates` eklemesiyle **51 test** (6 dosya) | `frontend/src/**/*.test.ts`, PR #117, #134, #150 |
-| **Playwright E2E (mock'lu, CI'da)** | Kayıt/giriş, al-sat-portföy-geçmiş, yetersiz bakiye, 502 idempotency, kesinti kilidi, 375 px taşma, sütun sırası, canlı açılma/503 tekrar/DOWN/eşit zaman damgası, fiyat alarmı, cüzdan yatır-çek, limit/stop emir ve SSE kopma-toparlanma (**14 akış `main`'de, Akış 16 ile 15 akış PR #150'de**) | `frontend/e2e/flows.e2e.ts`, PR #61, #65, #115, #116, #134, #137, #150 |
+| **Vitest birim testleri** | `format`, `orderPreview`, `marketState`, `notifications`, `client`, `useLiveStream` — **51 birim testi** (6 dosya) | `frontend/src/**/*.test.ts`, PR #117, #134, #150 |
+| **Playwright E2E (mock'lu, CI'da)** | Kayıt/giriş, al-sat-portföy-geçmiş, yetersiz bakiye, 502 idempotency, kesinti kilidi, 375 px taşma, sütun sırası, canlı açılma/503 tekrar/DOWN/eşit zaman damgası, fiyat alarmı, cüzdan yatır-çek, limit/stop emir ve SSE kopma-toparlanma — **15 mock'lu akış** (Akış 1–5, 7–16) | `frontend/e2e/flows.e2e.ts`, PR #61, #65, #115, #116, #134, #137, #150 |
 | **Playwright E2E (gerçek sunucu, yerel)** | `Akış 6` — gerçek backend (`localhost:8000`, `MARKET_SOURCE=replay`) ile kayıt → alım → geçmiş | `frontend/e2e/flows.e2e.ts` |
 
 ## 5. Kullanılabilirlik testi özeti (`#92` / `TH6`)
 
-3 ekip dışı katılımcıyla yerel ortamda (`http://localhost:5173`) 4 temel görev (G1 kayıt/giriş ve başlangıç bakiyesi, G2 alım emri, G3 portföy ve kâr/zarar okuma, G4 satım ve geçmiş doğrulama) ile 10 maddelik **SUS (System Usability Scale)** anketi yürütülmüştür (ayrıntılı kayıt: `docs/kabul/2.12-kullanilabilirlik-testi.md`, `#92` PR'ı).
+3 ekip dışı katılımcıyla yerel ortamda (`http://localhost:5173`) 4 temel görev (G1 kayıt/giriş ve başlangıç bakiyesi, G2 alım emri, G3 portföy ve kâr/zarar okuma, G4 satım ve geçmiş doğrulama) ile 10 maddelik **SUS (System Usability Scale)** anketi yürütülmüştür (ayrıntılı kayıt: `docs/kabul/2.12-kullanilabilirlik-testi.md`, PR #152).
 
 | Katılımcı | Görev Başarısı | SUS Puanı | Kısa Gözlem |
 |---|---:|---:|---|
@@ -70,5 +70,5 @@ Arayüzde para, miktar, spread, komisyon ve bakiye hesaplarında JavaScript `Num
 - **Borsa kurallarının arayüzde sabit olması:** `STEP_SIZES` ve %0,1 komisyon oranı önyüzde sabit tanımlıdır (`frontend/src/utils/orderPreview.ts`); kuralların `/api/markets` cevabından okunması (`#73`), sunucu tarafı `#71` tamamlandığında bağlanacaktır.
 - **Kullanılabilirlik örneklemi:** Test `n = 3` katılımcı ve temel 4 görevle yapılmıştır; limit/stop emir ve fiyat alarmı senaryolarını kapsayan daha geniş bir değerlendirme ileri çalışma olarak bırakılmıştır.
 - **Bildirim kanalı:** Tarayıcı `Notification` izni verilmediğinde veya desteklenmediğinde tetiklenen alarm/emir bildirimleri yalnızca uygulama içi toast kutusunda gösterilir.
-- **CI'da E2E kapsamı:** CI iş akışında 14–15 mock'lu Playwright akışı çalışır (`--grep-invert "Akış 6"`); gerçek sunucuya karşı `Akış 6` yerel ortamda yürütülür.
+- **CI'da E2E kapsamı:** CI iş akışında 15 mock'lu Playwright akışı çalışır (`--grep-invert "Akış 6"`); gerçek sunucuya karşı `Akış 6` yerel ortamda yürütülür.
 - **Erişilebilirlik:** Modal/sekme/uyarı rollerinde temel `aria-*` ve `role` nitelikleri kullanılmış olsa da kapsamlı ekran okuyucu ve tam klavye denetimi henüz yapılmamıştır.
