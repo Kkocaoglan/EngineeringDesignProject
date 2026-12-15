@@ -59,6 +59,12 @@ Body: {"symbol":"BTCUSDT","side":"BUY","quantity":"0.01","expected_price":"10001
       quantity ve expected_price STRING (JSON sayı gönderilirse 422). expected_price opsiyonel,
       K2 her zaman önizlemedeki ask (alış) / bid (satış) değerini gönderir.
       quantity ve expected_price en fazla 12 tam, 8 ondalık hane kabul eder (yalnızca ASCII rakamlar; uymazsa 422).
+      Tutar ile alım: quantity yerine "quote_amount":"100" (USDT, string) gönderilebilir; yalnızca
+      MARKET BUY için geçerlidir ve quantity ile birlikte gönderilemez (ikisinden tam biri zorunlu).
+      Miktar, fiyat alındıktan sonra hesaplanır: stepSize'a aşağı yuvarlanır, tutar + komisyon
+      quote_amount'u aşmaz; cevaptaki quantity gerçekleşen miktardır. SELL, LIMIT, STOP ile
+      gönderilirse ya da ikisi birden/hiçbiri yoksa 422 VALIDATION_ERROR; minNotional altı
+      422 FILTER_VIOLATION, bakiye yetmezse 422 INSUFFICIENT_FUNDS.
       Miktar stepSize'a AŞAĞI yuvarlanır; cevaptaki quantity gerçekleşen miktardır.
 → 201 {"order_id":"...","trade_id":"...","symbol":"BTCUSDT","side":"BUY",
        "fill_price":"100010.00000000","quantity":"0.01000000","fee":"1.00010000",
@@ -70,6 +76,8 @@ Body: {"symbol":"BTCUSDT","side":"BUY","quantity":"0.01","expected_price":"10001
 → 409 QUOTE_STALE (taze fiyat yok) | PRICE_MOVED (fiyat aleyhe PRICE_TOLERANCE'tan fazla oynadı)
 → 422 INSUFFICIENT_FUNDS | INSUFFICIENT_POSITION | FILTER_VIOLATION | DEPTH_EXCEEDED
       | IDEMPOTENCY_KEY_REUSED (aynı anahtar, farklı içerik)
+      MARKET SELL'de kullanılabilir miktar = eldeki miktar − açık LIMIT/STOP satış emirlerindeki miktar;
+      fazlası 422 INSUFFICIENT_POSITION (açık satış emrinin rezerve ettiği coin piyasa emriyle satılamaz).
 → 429 TOO_MANY_REQUESTS (hesap başına saniyede 5 emir)
       Reddedilen emirde veritabanında hiçbir şey değişmez.
 
@@ -124,7 +132,9 @@ Tetiklenme: ABOVE için bid >= price, BELOW için bid <= price; yalnızca taze f
 GET /portfolio
 → {"cash":"...","equity":"...","realized_pnl":"...","unrealized_pnl":"...","valued_at":"...",
    "positions":[{"symbol":"BTCUSDT","quantity":"...","avg_cost":"...","market_value":"...","unrealized_pnl":"..."}],
-   "net_deposits":"..."}   net_deposits = INITIAL + DEPOSIT − WITHDRAW; para yatırmak kâr sayılmaz
+   "net_deposits":"...","stale":false}
+   net_deposits = INITIAL + DEPOSIT − WITHDRAW; para yatırmak kâr sayılmaz.
+   stale: en az bir açık pozisyon bayat (bellekteki son) fiyatla değerlendiyse true, aksi halde false.
 GET /portfolio/history?range=1d   (range: 1h|1d|7d|30d; taken_at artan sırada)
 → 200 [{"taken_at":"...","equity":"..."}]
 → 401 NOT_AUTHENTICATED · 422 geçersiz range
@@ -155,3 +165,4 @@ event: order_updated     data: {emir}    (FILLED, REJECTED, CANCELLED olunca; ya
 | 15 Ara | #122 | Cüzdan (yatırma/çekme), `available_cash`, limit/stop emir, fiyat alarmı, yeni SSE olayları, `net_deposits` |
 | 15 Ara | #136 | `DELETE /alerts/{id}`: aktif olmayan alarm için 409 ALERT_NOT_ACTIVE |
 | 16 Ara | #71 | `GET /markets`: `step_size`, `min_qty`, `min_notional` (assets tablosundan, yoksa `null`) ve `fee_rate` alanları eklendi |
+| 16 Ara | #70 | `GET /portfolio` ve SSE `portfolio_updated`: bayat fiyatla değerleme durumu için `stale: bool` eklendi |

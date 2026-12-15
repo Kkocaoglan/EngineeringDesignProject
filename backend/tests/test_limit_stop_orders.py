@@ -326,8 +326,10 @@ async def test_fill_open_order_insufficient_position_marks_rejected(user_id, quo
     )
     order_id = uuid.UUID(created["order_id"])
 
-    # Kullanıcı elindeki BTC'yi piyasa emriyle sattı
-    await run_order(user_id, OrderRequest(uuid.uuid4(), "BTCUSDT", "SELL", D("0.05")), quotes)
+    # Gerçekleşme anında elde coin kalmamış olsun. Piyasa satışı artık açık satış emrinin
+    # rezerve ettiği miktarı satamadığı için (#158), pozisyon doğrudan silinerek simüle edilir.
+    async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM positions WHERE symbol = 'BTCUSDT'"))
     trades_before = (await count_rows())["trades"]
 
     quotes.set("BTCUSDT", bid="94000", ask="94010")
@@ -468,3 +470,65 @@ async def test_cancel_order_notifies_order_updated_only_to_owner(client, assets,
         assert not sub_other.wakeup.is_set()
         assert sub_other.portfolio_dirty is False
         assert sub_other.drain_events() == []
+
+
+async def test_market_sell_blocked_by_open_limit_sell_reservation(client, assets, market):
+    await login(client)
+    assert (await post_order(client, side="BUY", quantity="0.01")).status_code == 201
+    r_lim = await post_order(
+        client, type="LIMIT", side="SELL", quantity="0.01", limit_price="110000"
+    )
+    assert r_lim.status_code == 201
+    lim_id = r_lim.json()["order_id"]
+
+    pf_before = (await client.get("/portfolio")).json()
+
+    r_mkt = await post_order(client, side="SELL", quantity="0.01")
+    assert r_mkt.status_code == 422
+    assert r_mkt.json()["error"]["code"] == "INSUFFICIENT_POSITION"
+
+    pf_after = (await client.get("/portfolio")).json()
+    assert pf_after["cash"] == pf_before["cash"]
+    assert pf_after["positions"] == pf_before["positions"]
+
+    r_orders = await client.get("/orders")
+    assert r_orders.status_code == 200
+    open_order = next(o for o in r_orders.json() if o["order_id"] == lim_id)
+    assert open_order["status"] == "OPEN"
+
+
+async def test_market_sell_allows_only_unreserved_quantity(client, assets, market):
+    await login(client)
+    assert (await post_order(client, side="BUY", quantity="0.01")).status_code == 201
+    assert (
+        await post_order(
+            client, type="LIMIT", side="SELL", quantity="0.004", limit_price="110000"
+        )
+    ).status_code == 201
+
+    r_excess = await post_order(client, side="SELL", quantity="0.007")
+    assert r_excess.status_code == 422
+    assert r_excess.json()["error"]["code"] == "INSUFFICIENT_POSITION"
+
+    r_ok = await post_order(client, side="SELL", quantity="0.006")
+    assert r_ok.status_code == 201
+
+
+async def test_market_sell_succeeds_after_open_limit_sell_cancelled(client, assets, market):
+    await login(client)
+    assert (await post_order(client, side="BUY", quantity="0.01")).status_code == 201
+    r_lim = await post_order(
+        client, type="LIMIT", side="SELL", quantity="0.01", limit_price="110000"
+    )
+    assert r_lim.status_code == 201
+    order_id = r_lim.json()["order_id"]
+
+    r_blocked = await post_order(client, side="SELL", quantity="0.01")
+    assert r_blocked.status_code == 422
+    assert r_blocked.json()["error"]["code"] == "INSUFFICIENT_POSITION"
+
+    r_cancel = await client.delete(f"/orders/{order_id}")
+    assert r_cancel.status_code == 200
+
+    r_sell = await post_order(client, side="SELL", quantity="0.01")
+    assert r_sell.status_code == 201

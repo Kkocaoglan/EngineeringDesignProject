@@ -437,9 +437,28 @@
             "title": "Limit Price"
           },
           "quantity": {
-            "pattern": "^[0-9]{1,12}(\\.[0-9]{1,8})?$",
-            "title": "Quantity",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,12}(\\.[0-9]{1,8})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "quote_amount": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,12}(\\.[0-9]{1,8})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Amount"
           },
           "side": {
             "enum": [
@@ -479,8 +498,7 @@
         },
         "required": [
           "symbol",
-          "side",
-          "quantity"
+          "side"
         ],
         "title": "OrderIn",
         "type": "object"
@@ -691,6 +709,10 @@
             "title": "Realized Pnl",
             "type": "string"
           },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
           "unrealized_pnl": {
             "title": "Unrealized Pnl",
             "type": "string"
@@ -707,7 +729,8 @@
           "unrealized_pnl",
           "valued_at",
           "positions",
-          "net_deposits"
+          "net_deposits",
+          "stale"
         ],
         "title": "PortfolioOut",
         "type": "object"
