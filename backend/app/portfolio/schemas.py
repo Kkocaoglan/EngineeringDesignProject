@@ -19,6 +19,7 @@ class PortfolioOut(BaseModel):
     valued_at: str
     positions: list[PositionOut]
     net_deposits: str
+    stale: bool
 
 
 class PortfolioHistoryPoint(BaseModel):

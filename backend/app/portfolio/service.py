@@ -53,6 +53,7 @@ class PortfolioValuation:
     valued_at: datetime
     positions: list[ValuedPosition]
     net_deposits: Decimal = Decimal("0")
+    stale: bool = False
 
 
 def value_position(
@@ -84,6 +85,7 @@ def value_portfolio(
     bids: Mapping[str, Decimal],
     valued_at: datetime,
     net_deposits: Decimal = Decimal("0"),
+    stale: bool = False,
 ) -> PortfolioValuation:
     """Nakit, gerçekleşmiş K/Z, açık pozisyonlar ve bid fiyatlarından portföy özetini hesaplar."""
     valued_positions: list[ValuedPosition] = []
@@ -112,6 +114,7 @@ def value_portfolio(
         valued_at=valued_at,
         positions=valued_positions,
         net_deposits=q8(net_deposits),
+        stale=stale,
     )
 
 
@@ -134,17 +137,18 @@ def to_portfolio_out(v: PortfolioValuation) -> PortfolioOut:
             for vp in v.positions
         ],
         net_deposits=fmt(v.net_deposits),
+        stale=v.stale,
     )
 
 
-def _resolve_bid(symbol: str, store: QuoteStore, quotes: QuoteSource) -> Decimal:
-    """Pozisyon değerlemesi için sembolün bid fiyatını alır; hiç fiyat yoksa 409 QUOTE_STALE."""
+def _resolve_bid(symbol: str, store: QuoteStore, quotes: QuoteSource) -> tuple[Decimal, bool]:
+    """Pozisyon değerlemesi için sembolün (bid, is_stale) çiftini döner; fiyat yoksa 409."""
     try:
-        return quotes.get_tradeable_quote(symbol).bid
+        return quotes.get_tradeable_quote(symbol).bid, False
     except QuoteStale:
         stored = store.get(symbol)
         if stored is not None:
-            return stored.bid
+            return stored.bid, True
         raise AppError(
             409,
             "QUOTE_STALE",
@@ -217,7 +221,13 @@ async def build_portfolio(
         for row in rows
         if row.symbol is not None
     ]
-    bids = {inp.symbol: _resolve_bid(inp.symbol, store, quotes) for inp in inputs}
+    bids: dict[str, Decimal] = {}
+    any_stale = False
+    for inp in inputs:
+        bid, is_stale = _resolve_bid(inp.symbol, store, quotes)
+        bids[inp.symbol] = bid
+        if is_stale:
+            any_stale = True
 
     valuation = value_portfolio(
         cash=cash,
@@ -226,5 +236,6 @@ async def build_portfolio(
         bids=bids,
         valued_at=clock.now(),
         net_deposits=net_deposits,
+        stale=any_stale,
     )
     return to_portfolio_out(valuation)

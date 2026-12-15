@@ -103,6 +103,7 @@ def test_worked_example_4_steps_matches_guide_exactly():
             }
         ],
         "net_deposits": "0.00000000",
+        "stale": False,
     }
 
 
@@ -120,6 +121,7 @@ def test_empty_portfolio_valuation():
     assert out.realized_pnl == "0.00000000"
     assert out.unrealized_pnl == "0.00000000"
     assert out.positions == []
+    assert out.stale is False
 
 
 def test_multi_position_valuation_and_zero_quantity_filtered():
@@ -162,18 +164,32 @@ def test_resolve_bid_uses_quote_source_then_store_fallback():
     fake_quotes = FakeQuoteSource()
     fake_quotes.set("BTCUSDT", bid="101000", ask="101010")
 
-    assert _resolve_bid("BTCUSDT", store, fake_quotes) == D("101000")
+    assert _resolve_bid("BTCUSDT", store, fake_quotes) == (D("101000"), False)
 
-    # QuoteGuard bayat olsa bile QuoteStore'da son bilinen fiyat varsa onu kullanır
+    # QuoteGuard bayat olsa bile QuoteStore'da son bilinen fiyat varsa onu kullanır ve stale=True
     fake_quotes.stale("BTCUSDT")
     store.update(make_quote("100500", "100510", symbol="BTCUSDT"))
-    assert _resolve_bid("BTCUSDT", store, fake_quotes) == D("100500")
+    assert _resolve_bid("BTCUSDT", store, fake_quotes) == (D("100500"), True)
 
     # Hiçbir yerde fiyat yoksa 409 QUOTE_STALE fırlatır
     store.clear()
     with pytest.raises(AppError) as exc:
         _resolve_bid("BTCUSDT", store, fake_quotes)
     assert (exc.value.status_code, exc.value.code) == (409, "QUOTE_STALE")
+
+
+def test_value_portfolio_propagates_stale_flag():
+    valuation = value_portfolio(
+        cash=D("5000"),
+        realized_pnl=D("0"),
+        positions=[PositionInput("BTCUSDT", D("0.01"), D("1000"))],
+        bids={"BTCUSDT": D("100500")},
+        valued_at=NOW,
+        stale=True,
+    )
+    out = to_portfolio_out(valuation)
+    assert valuation.stale is True
+    assert out.stale is True
 
 
 def test_value_position_zero_quantity_safe():
