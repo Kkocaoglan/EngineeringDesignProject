@@ -1,5 +1,5 @@
 import { formatMoney } from "./format";
-import { getOrderErrorMessage, type OrderType } from "./orderPreview";
+import { digitsOf, getOrderErrorMessage, type OrderType } from "./orderPreview";
 
 export type AlertEventPayload = {
   id: string;
@@ -29,8 +29,9 @@ export type OrderEventPayload = {
 
 export function formatAlertNotification(alert: AlertEventPayload, en = false): string {
   const base = alert.symbol.replace("USDT", "");
-  const target = formatMoney(alert.price);
-  const current = alert.triggered_price ? formatMoney(alert.triggered_price) : null;
+  const digits = digitsOf(alert.symbol);
+  const target = formatMoney(alert.price, digits);
+  const current = alert.triggered_price ? formatMoney(alert.triggered_price, digits) : null;
 
   if (en) {
     const dirText = alert.direction === "ABOVE" ? "rose above" : "dropped below";
@@ -72,8 +73,8 @@ export function formatOrderUpdateNotification(order: OrderEventPayload, en = fal
         ? "Order rejected."
         : "Emir reddedildi.";
     return en
-      ? `${typeLabel} ${sideLabel} order rejected: ${reason}`
-      : `${typeLabel} ${sideLabel} emriniz reddedildi: ${reason}`;
+      ? `${typeLabel} ${sideLabel} order rejected (${pair}): ${reason}`
+      : `${typeLabel} ${sideLabel} emriniz reddedildi (${pair}): ${reason}`;
   }
   return en
     ? `${typeLabel} ${sideLabel} order cancelled (${pair})`

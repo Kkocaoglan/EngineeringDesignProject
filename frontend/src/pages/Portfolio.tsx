@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import Decimal from "decimal.js";
 import { createChart, ColorType } from "lightweight-charts";
 import { useLanguage } from "../context/languageContextDef";
+import { usePortfolioStream } from "../hooks/useLiveStream";
 import {
   formatMoney as money,
   formatQty as qty,
@@ -154,7 +155,12 @@ export default function Portfolio() {
     };
   }, []);
 
-  // Portföy: açılışta, 5 sn'de bir ve SSE portfolio_updated olayı geldiğinde yenilenir
+  // Portföy: açılışta ve 5 sn'de bir yenilenir; SSE güncellemeleri paylaşılan akıştan gelir
+  usePortfolioStream<PortfolioData>((data) => {
+    setPf(data);
+    setPfError("");
+  });
+
   useEffect(() => {
     let alive = true;
     async function load() {
@@ -170,22 +176,9 @@ export default function Portfolio() {
     load();
     const timer = setInterval(load, 5000);
 
-    const es = new EventSource("/api/stream", { withCredentials: true });
-    es.addEventListener("portfolio_updated", (ev) => {
-      if (!alive) return;
-      try {
-        const data: PortfolioData = JSON.parse((ev as MessageEvent).data);
-        setPf(data);
-        setPfError("");
-      } catch {
-        /* bozuk mesaj */
-      }
-    });
-
     return () => {
       alive = false;
       clearInterval(timer);
-      es.close();
     };
   }, []);
 

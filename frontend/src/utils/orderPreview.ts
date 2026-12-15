@@ -70,7 +70,18 @@ export function calcPreview(
     const rawQty = new Decimal(quantity);
     const step = new Decimal(stepSize);
     const rate = new Decimal(commissionRate);
-    if (p.lte(0) || rawQty.lte(0) || step.lte(0) || rate.lt(0)) return null;
+    if (
+      !p.isFinite() ||
+      !rawQty.isFinite() ||
+      !step.isFinite() ||
+      !rate.isFinite() ||
+      p.lte(0) ||
+      rawQty.lte(0) ||
+      step.lte(0) ||
+      rate.lt(0)
+    ) {
+      return null;
+    }
 
     const qty = floorToStep(rawQty, step);
     const notional = p.mul(qty);
@@ -162,13 +173,14 @@ export type OrderOk = {
 
 export function formatOrderSuccess(d: OrderOk): string {
   try {
+    const priceDigits = digitsOf(d.symbol);
     if (d.status === "OPEN") {
       const label = d.type === "STOP" ? "Stop-zarar emri" : "Limit emri";
       const targetPrice = d.type === "STOP" ? d.stop_price : d.limit_price;
-      const priceText = targetPrice ? ` @ ${new Decimal(targetPrice).toFixed(2)} USDT` : "";
+      const priceText = targetPrice ? ` @ ${new Decimal(targetPrice).toFixed(priceDigits)} USDT` : "";
       return `${label} oluşturuldu: ${new Decimal(d.quantity).toFixed()} ${d.symbol}${priceText}`;
     }
-    return `Emir gerçekleşti: ${new Decimal(d.quantity).toFixed()} ${d.symbol} @ ${new Decimal(d.fill_price ?? "0").toFixed(2)} USDT · komisyon ${new Decimal(d.fee ?? "0").toFixed()} USDT · kalan bakiye ${new Decimal(d.cash_after ?? "0").toFixed(2)} USDT`;
+    return `Emir gerçekleşti: ${new Decimal(d.quantity).toFixed()} ${d.symbol} @ ${new Decimal(d.fill_price ?? "0").toFixed(priceDigits)} USDT · komisyon ${new Decimal(d.fee ?? "0").toFixed()} USDT · kalan bakiye ${new Decimal(d.cash_after ?? "0").toFixed(2)} USDT`;
   } catch {
     return d.status === "OPEN" ? "Açık emir oluşturuldu." : "Emir gerçekleşti.";
   }

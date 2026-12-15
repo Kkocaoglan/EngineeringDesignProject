@@ -35,6 +35,18 @@ describe("formatAlertNotification (#127)", () => {
       "BTC dropped below 100,000.00 (now 99,980.00)"
     );
   });
+
+  it("XRPUSDT gibi 4 ondalıklı coinlerde 4 basamağı korur", () => {
+    const xrp: AlertEventPayload = {
+      ...baseAlert,
+      symbol: "XRPUSDT",
+      price: "0.51250000",
+      triggered_price: "0.51340000",
+    };
+    expect(formatAlertNotification(xrp, false)).toBe(
+      "XRP 0.5125 değerinin üstüne çıktı (şu an 0.5134)"
+    );
+  });
 });
 
 describe("formatOrderUpdateNotification (#127)", () => {
@@ -58,14 +70,14 @@ describe("formatOrderUpdateNotification (#127)", () => {
     );
   });
 
-  it("REJECTED durumunda reject_reason kodunu Türkçe mesaja çevirir", () => {
+  it("REJECTED durumunda coin adını ve reject_reason Türkçe mesajını içerir", () => {
     const rejected: OrderEventPayload = {
       ...baseOrder,
       status: "REJECTED",
       reject_reason: "INSUFFICIENT_FUNDS",
     };
     expect(formatOrderUpdateNotification(rejected, false)).toBe(
-      "Limit alım emriniz reddedildi: Yetersiz bakiye."
+      "Limit alım emriniz reddedildi (BTC/USDT): Yetersiz bakiye."
     );
   });
 

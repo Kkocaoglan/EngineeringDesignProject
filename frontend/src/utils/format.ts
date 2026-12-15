@@ -79,6 +79,38 @@ export function calcReservedCash(
   }
 }
 
+export type PriceValidation =
+  | { valid: true; normalized: string; value: Decimal }
+  | { valid: false; error: string };
+
+/**
+ * Fiyat girdisini (alarm / limit / stop) `decimal.js` ve sözleşme (#99, #122) sınırlarıyla doğrular:
+ * Sadece düz pozitif ondalık (NaN, Infinity, 1e5 yasak), en fazla 12 tam + 8 ondalık hane, > 0.
+ */
+export function validatePriceInput(raw: string): PriceValidation {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: false, error: "Fiyat girin." };
+  }
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+    return { valid: false, error: "Geçerli bir pozitif fiyat girin." };
+  }
+  const [intPart, fracPart = ""] = trimmed.split(".");
+  if (intPart.replace(/^0+/, "").length > 12 || fracPart.length > 8) {
+    return { valid: false, error: "Fiyat en fazla 12 tam ve 8 ondalık basamak olabilir." };
+  }
+  let value: Decimal;
+  try {
+    value = new Decimal(trimmed);
+  } catch {
+    return { valid: false, error: "Geçerli bir fiyat girin." };
+  }
+  if (!value.isFinite() || value.lte(0)) {
+    return { valid: false, error: "Fiyat sıfırdan büyük olmalıdır." };
+  }
+  return { valid: true, value, normalized: value.toFixed(8) };
+}
+
 export type TransferValidation =
   | { valid: true; normalized: string }
   | { valid: false; error: string };
@@ -109,7 +141,7 @@ export function validateTransferAmount(
   } catch {
     return { valid: false, error: "Geçerli bir tutar girin." };
   }
-  if (amount.lte(0)) {
+  if (!amount.isFinite() || amount.lte(0)) {
     return { valid: false, error: "Tutar sıfırdan büyük olmalıdır." };
   }
   if (amount.gt(MAX_TRANSFER_AMOUNT)) {

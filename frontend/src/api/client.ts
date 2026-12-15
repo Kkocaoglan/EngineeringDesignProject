@@ -93,7 +93,8 @@ export async function apiFetch<T>(
       }
     }
 
-    let finalMessage = message || ERROR_MESSAGES[code];
+    // Bilinen hata kodlarında daima Türkçe harita kullanılır; bilinmeyen kodda sunucu mesajı gösterilir
+    let finalMessage = ERROR_MESSAGES[code] || message;
     if (!finalMessage) {
       if (res.status >= 500 && !data) {
         finalMessage =
@@ -109,24 +110,30 @@ export async function apiFetch<T>(
 }
 
 const RETRY_BACKOFF_MS = [1000, 2000, 4000];
+const IDEMPOTENT_TIMEOUT_MS = 10_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Aynı Idempotency-Key ile POST isteği yapar; 5xx veya ağ hatasında 1-2-4 sn bekleyerek tekrar dener.
+ * Aynı Idempotency-Key ile POST isteği yapar; her denemede 10 sn zaman aşımı uygular.
+ * 5xx, zaman aşımı veya ağ hatasında 1-2-4 sn bekleyerek aynı anahtarla tekrar dener.
  * 4xx kesin sonuçtur, tekrar denenmez.
  */
 export async function postIdempotent<T>(
   path: string,
   body: object,
   idempotencyKey: string,
-  onRetrying?: () => void
+  onRetrying?: () => void,
+  timeoutMs: number = IDEMPOTENT_TIMEOUT_MS
 ): Promise<T> {
   for (let i = 0; i <= RETRY_BACKOFF_MS.length; i++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       return await apiFetch<T>(path, {
         method: "POST",
         headers: { "Idempotency-Key": idempotencyKey },
         body: JSON.stringify(body),
+        signal: ctrl.signal,
       });
     } catch (err) {
       if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
@@ -141,6 +148,8 @@ export async function postIdempotent<T>(
       }
       onRetrying?.();
       await sleep(RETRY_BACKOFF_MS[i]);
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw new ApiError(0, "UNKNOWN_OUTCOME", "İşlemin sonucu doğrulanamadı.");

@@ -14,8 +14,15 @@ import {
   formatMoney,
   formatPrice as fmt,
   formatQty,
+  validatePriceInput,
 } from "../utils/format";
 import type { AlertEventPayload, OrderEventPayload } from "../utils/notifications";
+import {
+  isCoinClosed as checkCoinClosed,
+  mergeMarketRows,
+  type CoinRow as Coin,
+  type MarketRow,
+} from "../utils/marketState";
 import {
   STEP_SIZES,
   buildOrderPayload,
@@ -83,21 +90,13 @@ async function submitOrder(body: object, key: string, onChecking: () => void): P
 }
 
 /* ---------- Market sayfası ---------- */
-type MarketRow = {
-  symbol: string;
-  bid: string | null;
-  ask: string | null;
-  spread: string | null;
-  received_at: string | null;
-  tradeable: boolean;
-};
-type Coin = MarketRow & { dir: "up" | "down" | null; tick: number };
 
 export default function Market() {
   const { user, refreshMe } = useAuth();
   const { lang } = useLanguage();
   const en = lang === "en";
   const [coins, setCoins] = useState<Coin[]>([]);
+  const [marketsError, setMarketsError] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [cash, setCash] = useState<string | null>(user?.available_cash ?? user?.cash ?? null);
 
@@ -115,10 +114,12 @@ export default function Market() {
 
   // Açık emirler ve fiyat alarmları (#127)
   const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
+  const [openOrdersLoadError, setOpenOrdersLoadError] = useState(false);
   const [orderActionError, setOrderActionError] = useState("");
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
 
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
+  const [alertsLoadError, setAlertsLoadError] = useState(false);
   const [alertActionError, setAlertActionError] = useState("");
   const [cancellingAlertId, setCancellingAlertId] = useState<string | null>(null);
   const [alertModalSymbol, setAlertModalSymbol] = useState<string | null>(null);
@@ -139,19 +140,25 @@ export default function Market() {
     api
       .listOrders("OPEN")
       .then((rows) => {
-        if (alive && Array.isArray(rows)) setOpenOrders(rows);
+        if (alive && Array.isArray(rows)) {
+          setOpenOrders(rows);
+          setOpenOrdersLoadError(false);
+        }
       })
       .catch(() => {
-        /* backend henüz bu ucu açmadıysa sessiz geç */
+        if (alive) setOpenOrdersLoadError(true);
       });
 
     api
       .listAlerts()
       .then((rows) => {
-        if (alive && Array.isArray(rows)) setAlerts(rows);
+        if (alive && Array.isArray(rows)) {
+          setAlerts(rows);
+          setAlertsLoadError(false);
+        }
       })
       .catch(() => {
-        /* backend henüz bu ucu açmadıysa sessiz geç */
+        if (alive) setAlertsLoadError(true);
       });
 
     const onOrderUpdated = (ev: Event) => {
@@ -189,11 +196,15 @@ export default function Market() {
   }, []);
 
   // Canlı SSE veri akışı (Rehber 2.5 & 2.10 - useLiveStream)
-  const { status, isLive, symbolsClosed, setStatus } = useLiveStream((quotes) => {
-    setCoins((prev) =>
-      prev.map((c) => {
+  const { status, isLive, symbolsClosed, hasMarketStatus } = useLiveStream((quotes) => {
+    if (quotes.length === 0) return;
+    setMarketsError(false);
+    setCoins((prev) => {
+      const seen = new Set<string>();
+      const updated = prev.map((c) => {
         const q = quotes.find((x) => x.symbol === c.symbol);
         if (!q) return c;
+        seen.add(c.symbol);
         let { dir, tick } = c;
         // Yön karşılaştırması Decimal ile
         if (c.bid !== null && !new Decimal(q.bid).eq(c.bid)) {
@@ -206,41 +217,95 @@ export default function Market() {
           ask: q.ask,
           received_at: q.received_at,
           spread: new Decimal(q.ask).minus(q.bid).toFixed(),
+          tradeable: true,
           dir,
           tick,
         };
-      })
-    );
+      });
+
+      // İlk /markets henüz gelmediyse veya hata verdiyse SSE'den gelen sembollerle tabloyu doldur
+      for (const q of quotes) {
+        if (!seen.has(q.symbol) && !updated.some((c) => c.symbol === q.symbol)) {
+          updated.push({
+            symbol: q.symbol,
+            bid: q.bid,
+            ask: q.ask,
+            spread: new Decimal(q.ask).minus(q.bid).toFixed(),
+            received_at: q.received_at,
+            tradeable: true,
+            dir: null,
+            tick: 0,
+          });
+        }
+      }
+      return updated;
+    });
   });
 
-  // Fiyatlar backend'den: ilk liste
+  // Fiyatlar backend'den: ilk liste (401/403'te durur, 5xx/ağ hatasında artan aralıkla dener)
   useEffect(() => {
+    const RETRY_DELAYS_MS = [2000, 4000, 8000, 30000];
     let alive = true;
+    let attempt = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
 
-    fetch("/api/markets")
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((rows: MarketRow[]) => {
-        if (alive && Array.isArray(rows)) {
-          setCoins(rows.map((r) => ({ ...r, dir: null, tick: 0 })));
-        }
-      })
-      .catch(() => {
-        if (alive) setStatus("Piyasa verisi alınamadı");
-      });
+    const fetchMarkets = () => {
+      controller = new AbortController();
+      fetch("/api/markets", { signal: controller.signal })
+        .then(async (r) => {
+          if (r.status === 401 || r.status === 403) {
+            throw new Error("AUTH_STOP");
+          }
+          if (!r.ok) {
+            throw new Error("RETRYABLE");
+          }
+          return (await r.json()) as MarketRow[];
+        })
+        .then((rows) => {
+          if (!alive || !Array.isArray(rows)) return;
+          attempt = 0;
+          setMarketsError(false);
+          setCoins((prev) => mergeMarketRows(rows, prev));
+        })
+        .catch((err: unknown) => {
+          if (!alive || (err instanceof DOMException && err.name === "AbortError")) return;
+          setMarketsError(true);
+          if (err instanceof Error && err.message === "AUTH_STOP") return;
+          const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+          attempt += 1;
+          retryTimer = setTimeout(fetchMarkets, delay);
+        });
+    };
+
+    fetchMarkets();
 
     return () => {
       alive = false;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      controller?.abort();
     };
-  }, [setStatus]);
+  }, []);
+
+  const isCoinClosed = (coin: Coin) =>
+    checkCoinClosed(coin, isLive, hasMarketStatus, symbolsClosed);
 
   const selectedCoin = coins.find((c) => c.symbol === selected) ?? null;
-  const isSelectedClosed =
-    selectedCoin !== null && (!selectedCoin.tradeable || symbolsClosed.includes(selectedCoin.symbol));
+  const isSelectedClosed = selectedCoin !== null && isCoinClosed(selectedCoin);
   const isSelectedTradeable = Boolean(selectedCoin && isLive && !isSelectedClosed);
   // Alışta ask, satışta bid (string olarak, sözleşme gereği)
   const effectiveSide: "BUY" | "SELL" = orderType === "STOP" ? "SELL" : side;
   const livePrice = selectedCoin ? (effectiveSide === "BUY" ? selectedCoin.ask : selectedCoin.bid) : null;
-  const previewPrice = orderType === "MARKET" ? livePrice : targetPrice.trim() || null;
+  const targetPriceValidation =
+    orderType !== "MARKET" && targetPrice.trim() !== ""
+      ? validatePriceInput(targetPrice)
+      : null;
+  const previewPrice =
+    orderType === "MARKET"
+      ? livePrice
+      : targetPriceValidation?.valid
+        ? targetPriceValidation.normalized
+        : null;
   const reservedCash = calcReservedCash(user?.cash, user?.available_cash);
   const preview =
     selectedCoin && previewPrice !== null
@@ -295,8 +360,14 @@ export default function Market() {
       type: orderType,
       quantity: preview.qty.toFixed(preview.dec), // string
       expectedPrice: livePrice,
-      limitPrice: orderType === "LIMIT" ? targetPrice.trim() : null,
-      stopPrice: orderType === "STOP" ? targetPrice.trim() : null,
+      limitPrice:
+        orderType === "LIMIT" && targetPriceValidation?.valid
+          ? targetPriceValidation.normalized
+          : null,
+      stopPrice:
+        orderType === "STOP" && targetPriceValidation?.valid
+          ? targetPriceValidation.normalized
+          : null,
     });
 
     const result = await submitOrder(payload, keyRef.current, () => setChecking(true));
@@ -311,7 +382,17 @@ export default function Market() {
         setTargetPrice("");
       }
       if (result.data.cash_after) {
-        setCash(result.data.cash_after);
+        // Açık limit emirlerinde ayrılmış bakiye varsa piyasa emri sonrası onu koru; refreshMe kesin değeri getirir
+        if (reservedCash) {
+          try {
+            const avail = new Decimal(result.data.cash_after).minus(reservedCash);
+            setCash(avail.gt(0) ? avail.toFixed(8) : "0.00000000");
+          } catch {
+            setCash(result.data.cash_after);
+          }
+        } else {
+          setCash(result.data.cash_after);
+        }
       }
       if (result.data.status === "OPEN" && result.data.order_id) {
         const createdOrder: OpenOrder = {
@@ -422,7 +503,7 @@ export default function Market() {
                     : null;
                 const d = digitsOf(coin.symbol);
                 const effect = coin.dir ? `flash-${coin.dir} price-${coin.dir}` : "";
-                const coinClosed = !coin.tradeable || symbolsClosed.includes(coin.symbol);
+                const coinClosed = isCoinClosed(coin);
 
                 return (
                   <tr
@@ -482,7 +563,15 @@ export default function Market() {
               })}
               {coins.length === 0 && (
                 <tr>
-                  <td colSpan={6}>{en ? "Loading market data..." : "Piyasa verisi yükleniyor..."}</td>
+                  <td colSpan={6}>
+                    {marketsError
+                      ? en
+                        ? "Failed to load market data, retrying..."
+                        : "Piyasa verisi alınamadı, yeniden deneniyor..."
+                      : en
+                        ? "Loading market data..."
+                        : "Piyasa verisi yükleniyor..."}
+                  </td>
                 </tr>
               )}
             </tbody>
@@ -582,6 +671,11 @@ export default function Market() {
                   inputMode="decimal"
                   placeholder={fmt(livePrice, digitsOf(selectedCoin.symbol))}
                 />
+                {targetPriceValidation && !targetPriceValidation.valid && (
+                  <span className="order-error" role="alert">
+                    {targetPriceValidation.error}
+                  </span>
+                )}
               </label>
             )}
 
@@ -721,7 +815,10 @@ export default function Market() {
                   </td>
                   <td>{formatQty(o.quantity)}</td>
                   <td>
-                    {formatMoney(o.type === "STOP" ? (o.stop_price ?? "0") : (o.limit_price ?? "0"))}
+                    {formatMoney(
+                      o.type === "STOP" ? (o.stop_price ?? "0") : (o.limit_price ?? "0"),
+                      digitsOf(o.symbol)
+                    )}
                   </td>
                   <td>
                     <button
@@ -744,7 +841,13 @@ export default function Market() {
               {openOrders.length === 0 && (
                 <tr>
                   <td colSpan={6}>
-                    {en ? "No open orders." : "Açık emriniz yok."}
+                    {openOrdersLoadError
+                      ? en
+                        ? "Failed to load open orders."
+                        : "Açık emirler yüklenemedi."
+                      : en
+                        ? "No open orders."
+                        : "Açık emriniz yok."}
                   </td>
                 </tr>
               )}
@@ -783,15 +886,15 @@ export default function Market() {
                         ? "Drops below"
                         : "Altına inince"}
                   </td>
-                  <td>{formatMoney(a.price)}</td>
+                  <td>{formatMoney(a.price, digitsOf(a.symbol))}</td>
                   <td>
                     {a.status === "ACTIVE" ? (
                       <span className="price-up">{en ? "Active" : "Aktif"}</span>
                     ) : (
                       <span style={{ color: "#fbbf24", fontWeight: 600 }}>
                         {en
-                          ? `Triggered${a.triggered_price ? ` (${formatMoney(a.triggered_price)})` : ""}`
-                          : `Tetiklendi${a.triggered_price ? ` (${formatMoney(a.triggered_price)})` : ""}`}
+                          ? `Triggered${a.triggered_price ? ` (${formatMoney(a.triggered_price, digitsOf(a.symbol))})` : ""}`
+                          : `Tetiklendi${a.triggered_price ? ` (${formatMoney(a.triggered_price, digitsOf(a.symbol))})` : ""}`}
                       </span>
                     )}
                   </td>
@@ -820,9 +923,13 @@ export default function Market() {
               {activeAlerts.length === 0 && triggeredAlerts.length === 0 && (
                 <tr>
                   <td colSpan={5}>
-                    {en
-                      ? "No price alerts yet. Click the bell icon on any coin row to add one."
-                      : "Henüz fiyat alarmınız yok. Alarm kurmak için coin satırındaki zil butonuna tıklayın."}
+                    {alertsLoadError
+                      ? en
+                        ? "Failed to load price alerts."
+                        : "Fiyat alarmları yüklenemedi."
+                      : en
+                        ? "No price alerts yet. Click the bell icon on any coin row to add one."
+                        : "Henüz fiyat alarmınız yok. Alarm kurmak için coin satırındaki zil butonuna tıklayın."}
                   </td>
                 </tr>
               )}

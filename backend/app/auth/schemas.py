@@ -18,3 +18,4 @@ class UserOut(BaseModel):
 
 class MeOut(UserOut):
     cash: str  # para her zaman string: "10000.00000000"
+    available_cash: str  # cash − açık LIMIT BUY emirlerinin ayırdığı nakit

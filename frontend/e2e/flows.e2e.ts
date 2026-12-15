@@ -70,6 +70,8 @@ type MockState = {
   sseOrderUpdated: OpenOrderMock | null;
   idempotencyRecords: Map<string, Record<string, unknown>>;
   orderKeysSeen: string[];
+  transferKeysSeen: string[];
+  failFirstDepositWith502: boolean;
   failFirstOrderWith502: boolean;
   forceInsufficientFunds422: boolean;
 };
@@ -92,12 +94,18 @@ function createInitialState(): MockState {
     sseOrderUpdated: null,
     idempotencyRecords: new Map(),
     orderKeysSeen: [],
+    transferKeysSeen: [],
+    failFirstDepositWith502: false,
     failFirstOrderWith502: false,
     forceInsufficientFunds422: false,
   };
 }
 
 async function setupMockApi(page: Page, state: MockState) {
+  await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) =>
+    route.fulfill({ status: 200, contentType: "text/css", body: "" })
+  );
+
   await page.route("**/api/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -168,6 +176,16 @@ async function setupMockApi(page: Page, state: MockState) {
     }
 
     if (path === "/account/deposit" && method === "POST") {
+      const idemKey = req.headers()["idempotency-key"] ?? "";
+      state.transferKeysSeen.push(idemKey);
+      if (state.failFirstDepositWith502 && state.transferKeysSeen.length === 1) {
+        await route.fulfill({
+          status: 502,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "BAD_GATEWAY", message: "Geçici ağ hatası" } }),
+        });
+        return;
+      }
       const payload = JSON.parse(req.postData() ?? "{}") as { amount: string };
       const next = new Decimal(state.cash).plus(payload.amount).toFixed(8);
       state.cash = next;
@@ -853,12 +871,219 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(headers.nth(1)).toHaveText("Alış (ask)");
     await expect(headers.nth(2)).toHaveText("Satış (bid)");
 
-    const btcRowCells = page.locator(".market-table tbody tr").first().locator("td");
+    const btcRowCells = page.locator(".market-table tbody tr", { hasText: "BTC/USDT" }).locator("td");
     await expect(btcRowCells.nth(1)).toHaveText("100010.00");
     await expect(btcRowCells.nth(2)).toHaveText("100000.00");
   });
 
-  test("Akış 9 (#127): Fiyat alarmı kur -> SSE alert_triggered -> bildirim görünür ve iptal çalışır", async ({
+  test("Akış 9 (#68): İlk /markets tradeable:false iken kilitli başlar, SSE taze fiyat verince açılır", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    await page.route("**/api/markets", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: null,
+            ask: null,
+            spread: null,
+            received_at: null,
+            tradeable: false,
+          },
+          {
+            symbol: "ETHUSDT",
+            bid: null,
+            ask: null,
+            spread: null,
+            received_at: null,
+            tradeable: false,
+          },
+        ]),
+      });
+    });
+
+    let allowHealthy = false;
+    await page.route("**/api/stream", async (route) => {
+      const sseBody = !allowHealthy
+        ? `event: market_status\ndata: ${JSON.stringify({ state: "DOWN", symbols_closed: ["BTCUSDT", "ETHUSDT"] })}\n\n`
+        : `event: market_status\ndata: ${JSON.stringify({ state: "HEALTHY", symbols_closed: [] })}\n\n` +
+          `event: quote\ndata: ${JSON.stringify([
+            {
+              symbol: "BTCUSDT",
+              bid: "100000.00000000",
+              ask: "100010.00000000",
+              received_at: "2026-10-23T12:00:05.000Z",
+            },
+          ])}\n\n`;
+
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        headers: { "Cache-Control": "no-cache" },
+        body: sseBody,
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+
+    // 1) Başlangıçta kilitli olduğunu doğrula
+    await page.locator(".order-form input").fill("0.01");
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
+
+    // 2) SSE sağlıklı duruma ve taze fiyata geçince sayfa yenilenmeden açılır
+    allowHealthy = true;
+    await expect(page.getByText("100010.00").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeEnabled({ timeout: 10000 });
+  });
+
+  test("Akış 10 (#68): İlk /markets 503 hatasından sonra tablo yeniden deneme / SSE ile dolar", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    let marketCalls = 0;
+    await page.route("**/api/markets", async (route) => {
+      marketCalls += 1;
+      if (marketCalls <= 2) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "SERVICE_UNAVAILABLE", message: "Geçici hata" } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: "100000.00000000",
+            ask: "100010.00000000",
+            spread: "10.00000000",
+            received_at: "2026-10-23T12:00:00.000Z",
+            tradeable: true,
+          },
+          {
+            symbol: "ETHUSDT",
+            bid: "2500.00000000",
+            ask: "2501.00000000",
+            spread: "1.00000000",
+            received_at: "2026-10-23T12:00:00.000Z",
+            tradeable: true,
+          },
+        ]),
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("cell", { name: /ETH\/USDT/ })).toBeVisible({ timeout: 10000 });
+    await expect.poll(() => marketCalls).toBeGreaterThanOrEqual(3);
+  });
+
+  test("Akış 11 (#68): DOWN ve boş symbols_closed durumunda kapalı coin kapalı görünür", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    await page.route("**/api/markets", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: "100000.00000000",
+            ask: "100010.00000000",
+            spread: "10.00000000",
+            received_at: "2026-10-23T12:00:00.000Z",
+            tradeable: false,
+          },
+        ]),
+      });
+    });
+
+    await page.route("**/api/stream", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        headers: { "Cache-Control": "no-cache" },
+        body: `event: market_status\ndata: ${JSON.stringify({ state: "DOWN", symbols_closed: [] })}\n\n`,
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    const btcRow = page.locator(".market-table tbody tr", { hasText: "BTC/USDT" });
+    await expect(btcRow).toBeVisible();
+    await expect(btcRow).toContainText("işleme kapalı");
+    await page.locator(".order-form input").fill("0.01");
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
+  });
+
+  test("Akış 12 (#68): Eşit zaman damgasında backend tradeable:false değeri SSE kaydını ezer", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    const sameTs = "2026-10-23T12:00:05.000Z";
+    await page.route("**/api/stream", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        headers: { "Cache-Control": "no-cache" },
+        body:
+          `event: quote\ndata: ${JSON.stringify([
+            {
+              symbol: "BTCUSDT",
+              bid: "100000.00000000",
+              ask: "100010.00000000",
+              received_at: sameTs,
+            },
+          ])}\n\n`,
+      });
+    });
+
+    await page.route("**/api/markets", async (route) => {
+      await new Promise((r) => setTimeout(r, 300));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: "100000.00000000",
+            ask: "100010.00000000",
+            spread: "10.00000000",
+            received_at: sameTs,
+            tradeable: false,
+          },
+        ]),
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    const btcRow = page.locator(".market-table tbody tr", { hasText: "BTC/USDT" });
+    await expect(btcRow).toContainText(/işleme kapalı/i, { timeout: 10000 });
+    await page.locator(".order-form input").fill("0.01");
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
+  });
+
+  test("Akış 13 (#127): Fiyat alarmı kur -> SSE alert_triggered -> bildirim görünür ve iptal çalışır", async ({
     page,
   }) => {
     const state = createInitialState();
@@ -906,33 +1131,37 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(alertsSection).not.toContainText("ETH/USDT");
   });
 
-  test("Akış 10 (#127): Cüzdan para yatır -> bakiye güncellenir, fazla çekme hata verir, geçmiş ve portföyde görünür", async ({
+  test("Akış 14 (#127): Cüzdan para yatır (502 tekrar deneme dahil) -> bakiye güncellenir, fazla çekme hata verir", async ({
     page,
   }) => {
     const state = createInitialState();
     state.loggedIn = true;
+    state.failFirstDepositWith502 = true;
     await setupMockApi(page, state);
 
     await page.goto("/market", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("button", { name: "Cüzdan" })).toBeVisible();
 
-    // 1) Cüzdanı aç ve 500 USDT yatır
+    // 1) Cüzdanı aç ve 500 USDT yatır (ilk deneme 502 alır, aynı Idempotency-Key ile tekrarlar)
     await page.getByRole("button", { name: "Cüzdan" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText("Simülasyon — gerçek para değildir.");
     await dialog.locator("input").fill("500");
     await dialog.getByRole("button", { name: "Yatırmayı Onayla" }).click();
-    await expect(dialog).toContainText("500.00 USDT yatırıldı");
+    await expect(dialog).toContainText("500.00 USDT yatırıldı", { timeout: 10000 });
     await expect(page.getByText("10500.00 USDT").first()).toBeVisible();
+    expect(state.transferKeysSeen.length).toBe(2);
+    expect(state.transferKeysSeen[0]).toBeTruthy();
+    expect(state.transferKeysSeen[0]).toBe(state.transferKeysSeen[1]);
 
     // 2) Bakiyeden fazla çekmeye çalış -> Türkçe hata mesajı
     await dialog.getByRole("button", { name: "Çek", exact: true }).click();
     await dialog.locator("input").fill("99999");
     await dialog.getByRole("button", { name: "Çekmeyi Onayla" }).click();
-    await expect(dialog.getByRole("alert")).toContainText("Yetersiz");
+    await expect(dialog.getByRole("alert")).toContainText("yeterli bakiyeniz yok");
     await dialog.getByRole("button", { name: "Kapat" }).click();
 
-    // 3) Geçmiş -> Para hareketleri sekmesinde yatırma kaydı görünür
+    // 3) Geçmiş -> Para hareketleri sekmesinde tek yatırma kaydı görünür
     await page.getByRole("link", { name: "Geçmiş", exact: true }).click();
     await expect(page).toHaveURL(/\/history$/);
     await page.getByRole("tab", { name: "Para hareketleri" }).click();
@@ -946,7 +1175,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(page.getByText("10,500.00").first()).toBeVisible();
   });
 
-  test("Akış 11 (#127): Limit emir ver -> Açık emirlerde görünür -> İptal -> Listeden kalkar", async ({
+  test("Akış 15 (#127): Limit emir ver -> Açık emirlerde görünür -> İptal ve SSE order_updated bildirimi", async ({
     page,
   }) => {
     const state = createInitialState();
@@ -976,6 +1205,25 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
 
     // İptal butonuna basınca listeden kalkar
     await openOrdersSection.getByRole("button", { name: "İptal" }).click();
+    await expect(openOrdersSection).toContainText("Açık emriniz yok.");
+
+    // Yeni limit emir verip SSE order_updated (FILLED) ile listeden kalkış ve bildirimi doğrula
+    await page.locator("#order-target-price").fill("94000");
+    await page.locator("#order-quantity").fill("0.01");
+    await page.getByRole("button", { name: "Limit Emri Ver" }).click();
+    await expect(openOrdersSection).toContainText("94,000.00");
+
+    const createdId = state.openOrders[0].order_id;
+    state.sseOrderUpdated = {
+      ...state.openOrders[0],
+      status: "FILLED",
+      trade_id: "t-limit-1",
+    };
+    state.openOrders = state.openOrders.filter((o) => o.order_id !== createdId);
+
+    await expect(page.getByTestId("toast-notification")).toContainText("Limit alım emriniz gerçekleşti", {
+      timeout: 10000,
+    });
     await expect(openOrdersSection).toContainText("Açık emriniz yok.");
   });
 });

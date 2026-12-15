@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -53,7 +54,17 @@ class CashEntry(Base):
 
     __tablename__ = "cash_entries"
     __table_args__ = (
-        CheckConstraint("kind IN ('INITIAL', 'BUY', 'SELL')", name="ck_cash_entries_kind"),
+        UniqueConstraint("account_id", "idempotency_key", name="uq_cash_entries_account_key"),
+        CheckConstraint(
+            "kind IN ('INITIAL', 'BUY', 'SELL', 'DEPOSIT', 'WITHDRAW')",
+            name="ck_cash_entries_kind",
+        ),
+        CheckConstraint(
+            "(kind NOT IN ('DEPOSIT', 'WITHDRAW')) OR "
+            "(idempotency_key IS NOT NULL AND trade_id IS NULL AND "
+            "((kind = 'DEPOSIT' AND amount > 0) OR (kind = 'WITHDRAW' AND amount < 0)))",
+            name="ck_cash_entries_transfer",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -63,6 +74,8 @@ class CashEntry(Base):
     trade_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("trades.id", name="fk_cash_entries_trade"), nullable=True
     )
+    idempotency_key: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -90,14 +103,30 @@ class Asset(Base):
 
 
 class Order(Base):
-    """Kabul edilmiş emir. Reddedilen emirler hiç yazılmaz.
+    """Emir kaydı (MARKET, LIMIT, STOP).
     response: ilk cevabın birebir kopyası; aynı Idempotency-Key ile tekrar gelinirse o döner."""
 
     __tablename__ = "orders"
     __table_args__ = (
         UniqueConstraint("account_id", "idempotency_key", name="uq_orders_account_key"),
         CheckConstraint("side IN ('BUY', 'SELL')", name="ck_orders_side"),
-        CheckConstraint("status IN ('FILLED')", name="ck_orders_status"),
+        CheckConstraint(
+            "status IN ('OPEN', 'FILLED', 'CANCELLED', 'REJECTED')",
+            name="ck_orders_status",
+        ),
+        CheckConstraint("order_type IN ('MARKET', 'LIMIT', 'STOP')", name="ck_orders_type"),
+        CheckConstraint(
+            "(order_type = 'LIMIT') = (limit_price IS NOT NULL) "
+            "AND (limit_price IS NULL OR limit_price > 0)",
+            name="ck_orders_limit_price",
+        ),
+        CheckConstraint(
+            "(order_type = 'STOP') = (stop_price IS NOT NULL) "
+            "AND (stop_price IS NULL OR stop_price > 0)",
+            name="ck_orders_stop_price",
+        ),
+        CheckConstraint("order_type <> 'STOP' OR side = 'SELL'", name="ck_orders_stop_sell"),
+        Index("ix_orders_open_symbol", "symbol", postgresql_where=text("status = 'OPEN'")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -106,11 +135,18 @@ class Order(Base):
     request_hash: Mapped[str] = mapped_column(String(64))
     symbol: Mapped[str] = mapped_column(String(20))
     side: Mapped[str] = mapped_column(String(4))
+    order_type: Mapped[str] = mapped_column(String(8), server_default="MARKET")
     requested_quantity: Mapped[Decimal] = mapped_column(MONEY)
     expected_price: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    limit_price: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    stop_price: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     status: Mapped[str] = mapped_column(String(16))
+    reject_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     response: Mapped[dict[str, Any]] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
 
@@ -185,3 +221,35 @@ class PortfolioSnapshot(Base):
     taken_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class PriceAlert(Base):
+    """Fiyat alarmı. Hedef fiyata ulaşıldığında bir kez tetiklenir (ABOVE: bid >= price,
+    BELOW: bid <= price)."""
+
+    __tablename__ = "price_alerts"
+    __table_args__ = (
+        CheckConstraint("direction IN ('ABOVE', 'BELOW')", name="ck_price_alerts_direction"),
+        CheckConstraint("price > 0", name="ck_price_alerts_price"),
+        CheckConstraint(
+            "status IN ('ACTIVE', 'TRIGGERED', 'CANCELLED')",
+            name="ck_price_alerts_status",
+        ),
+        Index(
+            "ix_price_alerts_active_symbol",
+            "symbol",
+            postgresql_where=text("status = 'ACTIVE'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id"), index=True)
+    symbol: Mapped[str] = mapped_column(String(20))
+    direction: Mapped[str] = mapped_column(String(5))
+    price: Mapped[Decimal] = mapped_column(MONEY)
+    status: Mapped[str] = mapped_column(String(10), server_default="ACTIVE")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    triggered_price: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)

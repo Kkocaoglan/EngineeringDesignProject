@@ -1,8 +1,7 @@
 import { useState, type FC } from "react";
-import Decimal from "decimal.js";
 import { ApiError, api, type PriceAlert } from "../api/client";
 import { useLanguage } from "../context/languageContextDef";
-import { formatPrice } from "../utils/format";
+import { formatPrice, validatePriceInput } from "../utils/format";
 import { digitsOf } from "../utils/orderPreview";
 
 type AlertModalProps = {
@@ -35,16 +34,9 @@ export const AlertModal: FC<AlertModalProps> = ({
     if (submitting) return;
     setError("");
 
-    const trimmed = price.trim();
-    let parsed: Decimal;
-    try {
-      parsed = new Decimal(trimmed);
-      if (parsed.lte(0)) {
-        setError(en ? "Price must be greater than zero." : "Fiyat sıfırdan büyük olmalıdır.");
-        return;
-      }
-    } catch {
-      setError(en ? "Enter a valid price." : "Geçerli bir fiyat girin.");
+    const check = validatePriceInput(price);
+    if (!check.valid) {
+      setError(check.error);
       return;
     }
 
@@ -60,7 +52,7 @@ export const AlertModal: FC<AlertModalProps> = ({
       const created = await api.createAlert({
         symbol,
         direction,
-        price: parsed.toFixed(8),
+        price: check.normalized,
       });
       onCreated(created);
       onClose();

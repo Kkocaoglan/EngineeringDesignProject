@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 
+from app.account.router import router as account_router
 from app.auth.router import router as auth_router
 from app.config import Settings, get_settings
 from app.db import engine
@@ -113,6 +114,7 @@ async def origin_check(request: Request, call_next):
 
 
 app.include_router(auth_router)
+app.include_router(account_router)
 app.include_router(orders_router)
 app.include_router(market_router)
 app.include_router(portfolio_router)

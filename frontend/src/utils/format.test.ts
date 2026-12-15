@@ -7,6 +7,7 @@ import {
   formatQty,
   isDustPosition,
   signClass,
+  validatePriceInput,
   validateTransferAmount,
 } from "./format";
 
@@ -101,5 +102,17 @@ describe("calcReservedCash ve validateTransferAmount (#127)", () => {
     expect(validateTransferAmount("1000001", "DEPOSIT").valid).toBe(false);
     expect(validateTransferAmount("1.123456789", "DEPOSIT").valid).toBe(false);
     expect(validateTransferAmount("600", "WITHDRAW", "500.00000000").valid).toBe(false);
+  });
+
+  it("validatePriceInput NaN, Infinity, bilimsel gösterim (1e5) ve 9 ondalığı reddeder", () => {
+    expect(validatePriceInput("NaN").valid).toBe(false);
+    expect(validatePriceInput("Infinity").valid).toBe(false);
+    expect(validatePriceInput("1e5").valid).toBe(false);
+    expect(validatePriceInput("0.123456789").valid).toBe(false);
+    expect(validatePriceInput("0").valid).toBe(false);
+    expect(validatePriceInput("-10").valid).toBe(false);
+    const ok = validatePriceInput("0.5125");
+    expect(ok.valid).toBe(true);
+    if (ok.valid) expect(ok.normalized).toBe("0.51250000");
   });
 });

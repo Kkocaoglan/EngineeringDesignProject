@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, ERROR_MESSAGES, apiFetch } from "./client";
+import { ApiError, ERROR_MESSAGES, apiFetch, postIdempotent } from "./client";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -49,21 +49,38 @@ describe("apiFetch (API istemcisi ve hata yakalama)", () => {
     expect(data).toBeNull();
   });
 
-  it("backend { error: { code, message } } döndüğünde aynı kod ve mesajla ApiError fırlatır", async () => {
+  it("bilinen hata kodunda backend İngilizce metin dönse bile Türkçe ERROR_MESSAGES önceliklidir", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
         JSON.stringify({
-          error: { code: "INSUFFICIENT_FUNDS", message: "Yetersiz nakit bakiyesi." },
+          error: { code: "VALIDATION_ERROR", message: "body.amount: Input should be greater than 0" },
         }),
         { status: 422, headers: { "Content-Type": "application/json" } }
       )
     );
 
-    await expect(apiFetch("/orders", { method: "POST" })).rejects.toMatchObject({
+    await expect(apiFetch("/account/deposit", { method: "POST" })).rejects.toMatchObject({
       name: "ApiError",
       status: 422,
-      code: "INSUFFICIENT_FUNDS",
-      message: "Yetersiz nakit bakiyesi.",
+      code: "VALIDATION_ERROR",
+      message: ERROR_MESSAGES.VALIDATION_ERROR,
+    });
+  });
+
+  it("bilinmeyen hata kodunda backend mesajını korur", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: { code: "CUSTOM_ERROR", message: "Özel sunucu mesajı." },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    await expect(apiFetch("/orders", { method: "POST" })).rejects.toMatchObject({
+      status: 400,
+      code: "CUSTOM_ERROR",
+      message: "Özel sunucu mesajı.",
     });
   });
 
@@ -106,5 +123,38 @@ describe("apiFetch (API istemcisi ve hata yakalama)", () => {
       status: 0,
       code: "NETWORK_ERROR",
     });
+  });
+
+  it("postIdempotent zaman aşımında isteği iptal edip aynı Idempotency-Key ile tekrar dener", async () => {
+    const keys: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+      const headers = new Headers(init?.headers);
+      keys.push(headers.get("Idempotency-Key") ?? "");
+      if (keys.length === 1) {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError"))
+          );
+        });
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ entry_id: "e-1", cash_after: "10500.00000000" }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+    });
+
+    const onRetry = vi.fn();
+    const res = await postIdempotent<{ entry_id: string }>(
+      "/account/deposit",
+      { amount: "500.00000000" },
+      "key-123",
+      onRetry,
+      30
+    );
+    expect(res.entry_id).toBe("e-1");
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(keys).toEqual(["key-123", "key-123"]);
   });
 });
