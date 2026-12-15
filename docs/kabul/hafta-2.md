@@ -16,3 +16,6 @@ Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazı
 
 ## K2 maddeleri (kontrol eden: K3)
 - [ ] Butona 5 kez hızlı basınca tek işlem; her hata koduna Türkçe mesaj; geçmiş yenilemeden güncelleniyor. Kanıt: Playwright akışları (#61) ____ · Onay: K3 ____
+
+## K1 notu
+- Kapı 2 listesinde `kontrol eden: K1` olan K3 maddesi bulunmadığı için bu dosyada K1 onayı gerekmedi; K1 ve K2 maddelerine dokunulmadı.
