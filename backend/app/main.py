@@ -17,7 +17,7 @@ from app.config import Settings, get_settings
 from app.db import engine
 from app.errors import AppError, app_error_handler, validation_error_handler
 from app.market.binance import get_binance_provider
-from app.market.candles import get_kline_stream, sync_candles
+from app.market.candles import get_candle_store, get_kline_stream, sync_candles
 from app.market.clock import Clock, SystemClock
 from app.market.exchange_info import sync_assets
 from app.market.guard import QuoteGuard
@@ -55,12 +55,14 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     elif settings.market_source == "replay":
         from app.market.replay import get_replay_provider
 
+        get_quote_store().set_on_update(get_candle_store().update_from_quote)
         provider = get_replay_provider()
         provider.load_snapshot()
         market_task = asyncio.create_task(provider.run_forever())
     elif settings.market_source == "random":
         from app.market.random_walk import get_random_walk_provider
 
+        get_quote_store().set_on_update(get_candle_store().update_from_quote)
         provider = get_random_walk_provider()
         provider.load_snapshot()
         market_task = asyncio.create_task(provider.run_forever())
@@ -68,6 +70,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        get_quote_store().set_on_update(None)
         for task in (market_task, kline_task, snapshot_task):
             if task is not None:
                 task.cancel()
