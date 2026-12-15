@@ -1,4 +1,8 @@
-# API Sözleşmesi (TASLAK — G2 toplantısında dondurulur, sonra değişiklik 3 kişinin onayıyla)
+# API Sözleşmesi (DONDURULDU — Kapı 0, #2)
+
+Sözleşme G2 toplantısında (6 Ekim 2026) üç kişi tarafından kabul edildi. Bundan sonra her
+değişiklik ayrı PR'da yapılır, bu dosya ile `docs/openapi.json` birlikte güncellenir ve PR üç
+kişinin onayıyla birleşir. Yapılan değişiklikler dosyanın sonundaki "Değişiklik kaydı"nda.
 
 Kurallar:
 - Tüm para ve miktar alanları STRING'dir: "1001.10010000"
@@ -24,7 +28,19 @@ POST /auth/login    {email, password}  → 200 {id, email} + httpOnly çerez "se
                                         → 401 INVALID_CREDENTIALS
                                         → 429 TOO_MANY_REQUESTS (e-posta başına dakikada 5 deneme)
 POST /auth/logout                      → 204 (çerez silinir)
-GET  /me                               → 200 {id, email, cash} · 401 NOT_AUTHENTICATED
+GET  /me                               → 200 {id, email, cash, available_cash} · 401 NOT_AUTHENTICATED
+       available_cash = cash − açık LIMIT BUY emirlerinin ayırdığı tutar (quantity × limit_price × (1 + fee_rate))
+
+## Cüzdan: sanal para yatırma / çekme (K1) — simülasyon, gerçek ödeme yok
+POST /account/deposit    Header: Idempotency-Key: <uuid>   Body: {"amount":"500.00000000"}
+POST /account/withdraw   Header: Idempotency-Key: <uuid>   Body: {"amount":"200.00000000"}
+→ 201 {"entry_id","kind":"DEPOSIT|WITHDRAW","amount","cash_after","created_at"}
+→ 422 VALIDATION_ERROR (amount <= 0, 1000000'dan büyük, 12 tam + 8 ondalıktan uzun)
+→ 422 INSUFFICIENT_FUNDS (çekilen > available_cash)
+→ 422 IDEMPOTENCY_KEY_REUSED (aynı anahtar, farklı tutar)
+       Aynı anahtar + aynı tutar → ilk cevap aynen döner, ikinci kayıt yazılmaz.
+→ 429 TOO_MANY_REQUESTS (hesap başına emirlerle aynı sınır)
+GET /account/transfers → 200 [{"entry_id","kind","amount","created_at"}]   (en yeni önce, en fazla 50)
 
 ## Piyasa (K3)
 GET /markets
@@ -72,10 +88,41 @@ Fiyat kaynağı (K1 ↔ K3): backend/app/orders/quotes.py
   Taze değilse QuoteStale fırlatır. K3 bağlayana kadar varsayılan kaynak her emri 409 QUOTE_STALE
   ile reddeder (uydurma fiyat yok).
 
+### Limit ve stop-zarar emir (K1)
+POST /orders gövdesine isteğe bağlı alanlar: "type":"MARKET|LIMIT|STOP", "limit_price", "stop_price" (string)
+- type verilmezse MARKET; yukarıdaki davranış hiç değişmez.
+- LIMIT: limit_price zorunlu, BUY ya da SELL. STOP: stop_price zorunlu, yalnızca SELL (stop-zarar);
+  STOP + BUY → 422 VALIDATION_ERROR.
+LIMIT/STOP → 201 {"order_id","status":"OPEN","type","side","symbol","quantity","limit_price","stop_price","created_at"}
+→ 422 INSUFFICIENT_FUNDS (LIMIT BUY: quantity × limit_price × (1 + fee_rate) > available_cash)
+→ 422 INSUFFICIENT_POSITION (SELL: quantity > eldeki miktar − açık satış emirlerindeki miktar)
+→ 422 FILTER_VIOLATION (tutar limit_price ya da stop_price ile hesaplanır)
+→ 422 TOO_MANY_OPEN_ORDERS (hesap başına en fazla 20 açık emir)
+GET /orders?status=OPEN|FILLED|CANCELLED|REJECTED   (varsayılan OPEN) → 200 [emir]
+emir = {"order_id","status","type","side","symbol","quantity","limit_price","stop_price",
+        "reject_reason","trade_id","created_at","updated_at"}
+DELETE /orders/{order_id} → 200 {emir, status:"CANCELLED"}
+                          → 404 ORDER_NOT_FOUND (yoksa ya da başkasınınsa; ikisi aynı cevap)
+                          → 409 ORDER_NOT_OPEN
+Gerçekleşme (yalnızca taze fiyatla, tamamı birden, parçalı yok):
+  LIMIT BUY  ask <= limit_price → o anki ask · LIMIT SELL bid >= limit_price → o anki bid
+  STOP SELL  bid <= stop_price  → o anki bid
+  O anda para ya da coin yetmezse status REJECTED, reject_reason = INSUFFICIENT_FUNDS | INSUFFICIENT_POSITION.
+
+## Fiyat alarmı (K3)
+POST /alerts {"symbol","direction":"ABOVE|BELOW","price"} → 201 alarm
+alarm = {"id","symbol","direction","price","status":"ACTIVE|TRIGGERED|CANCELLED","created_at",
+         "triggered_at","triggered_price"}
+→ 422 TOO_MANY_ALERTS (hesap başına en fazla 20 aktif) · 422 FILTER_VIOLATION (bilinmeyen sembol)
+GET /alerts → 200 [alarm]   (önce aktifler, sonra son 20 tetiklenen)
+DELETE /alerts/{id} → 200 {alarm, status:"CANCELLED"} · 404 ALERT_NOT_FOUND
+Tetiklenme: ABOVE için bid >= price, BELOW için bid <= price; yalnızca taze fiyatla ve bir kez.
+
 ## Portföy (K3)
 GET /portfolio
 → {"cash":"...","equity":"...","realized_pnl":"...","unrealized_pnl":"...","valued_at":"...",
-   "positions":[{"symbol":"BTCUSDT","quantity":"...","avg_cost":"...","market_value":"...","unrealized_pnl":"..."}]}
+   "positions":[{"symbol":"BTCUSDT","quantity":"...","avg_cost":"...","market_value":"...","unrealized_pnl":"..."}],
+   "net_deposits":"..."}   net_deposits = INITIAL + DEPOSIT − WITHDRAW; para yatırmak kâr sayılmaz
 GET /portfolio/history?range=1d   (range: 1h|1d|7d|30d; taken_at artan sırada)
 → 200 [{"taken_at":"...","equity":"..."}]
 → 401 NOT_AUTHENTICATED · 422 geçersiz range
@@ -85,3 +132,22 @@ GET /stream (SSE)
 event: quote             data: [{symbol, bid, ask, received_at}, ...]   (saniyede 1)
 event: market_status     data: {state: "HEALTHY|DOWN", source: "live|replay|random", symbols_closed: [...]}   (açılışta + durum değişince tekrar gönderilir)
 event: portfolio_updated data: {GET /portfolio biçimi}   (saniyede 1 + işlem sonrası)
+event: alert_triggered   data: {alarm}   (yalnızca sahibine)
+event: order_updated     data: {emir}    (FILLED, REJECTED, CANCELLED olunca; yalnızca sahibine)
+
+## Değişiklik kaydı (dondurma sonrası)
+| Tarih | PR | Değişiklik |
+|---|---|---|
+| 13 Eki | #34 | `POST /orders`: Idempotency-Key kuralı, `quantity`/`expected_price` string; `GET /trades` cevabı |
+| 19 Eki | #53 | 403 BAD_ORIGIN ve 429 kuralları; `GET /trades/{trade_id}` |
+| 21 Eki | #54 | `market_status` açılışta ve durum değişince gönderiliyor |
+| 27 Eki | #62 | `market_status.source` alanı (live, replay) |
+| 11 Kas | #63 | `source` değerlerine `random` eklendi |
+| 14 Ara | #66 | `GET /markets/{symbol}/candles` ayrıntıları (limit 1–500, 404, 422) |
+| 14 Ara | #104 | `GET /trades` elemanlarına `source` |
+| 14 Ara | #99 | Sayı alanlarında 12 tam + 8 ondalık hane sınırı |
+| 14 Ara | #101 | `cursor` en fazla 200 karakter, 400 BAD_CURSOR |
+| 14 Ara | #76 | Kayıt ucunda genel 429 sınırı |
+| 14 Ara | #100 | 422 VALIDATION_ERROR biçimi, 413 PAYLOAD_TOO_LARGE |
+| 14 Ara | #77 | `GET /portfolio/history` range değerleri ve hata kodları |
+| 15 Ara | #122 | Cüzdan (yatırma/çekme), `available_cash`, limit/stop emir, fiyat alarmı, yeni SSE olayları, `net_deposits` |

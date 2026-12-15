@@ -27,6 +27,8 @@ from app.orders.quotes import Quote
 logger = logging.getLogger(__name__)
 
 OPEN_TIMEOUT = 10.0
+PING_INTERVAL = 5.0
+PING_TIMEOUT = 5.0
 
 
 def stream_url(base_url: str, symbols: Sequence[str]) -> str:
@@ -86,7 +88,12 @@ class BinanceProvider:
         """Tek oturum: bağlan, mesajları dinle, bağlantı kapanınca dön."""
         allowed = set(self._symbols)
         try:
-            async with self._connect(self._url, open_timeout=OPEN_TIMEOUT) as websocket:
+            async with self._connect(
+                self._url,
+                open_timeout=OPEN_TIMEOUT,
+                ping_interval=PING_INTERVAL,
+                ping_timeout=PING_TIMEOUT,
+            ) as websocket:
                 self._connected = True
                 logger.info("Binance bookTicker bağlantısı kuruldu: %s", ", ".join(self._symbols))
                 async for raw in websocket:
