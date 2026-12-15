@@ -30,10 +30,15 @@ Sistem canlı piyasa fiyatlarını Binance'ın API anahtarı gerektirmeyen açı
   - Bir sembolün son fiyatı `QUOTE_STALE_SECONDS` (varsayılan `5 sn`) içindeyse ve veri sağlayıcı bağlıysa `is_tradeable(symbol) == True`.
   - Bağlantı koptuğunda veya hiçbir sembolden taze veri gelmediğinde genel durum `DOWN` olur ve tüm semboller işleme kapanır.
   - Tek bir sembol sakin kalıp bayatlarsa genel durum `HEALTHY` kalır, yalnızca o sembol `symbols_closed` listesine girer ve o sembolde emirler `409 QUOTE_STALE` ile reddedilir.
-- **SSE (`GET /stream`, `backend/app/stream/router.py`, PR #38, #54, #58):**
+- **SSE (`GET /stream`, `backend/app/stream/router.py`, `broadcaster.py`, PR #38, #54, #58, #136, #148):**
   - `quote`: saniyede 1 kez tüm sembollerin `bid`, `ask`, `received_at` bilgileri (string).
   - `market_status`: açılışta ve durum değiştiğinde `{state, source, symbols_closed}`.
-  - `portfolio_updated`: giriş yapmış kullanıcıya saniyede 1 + işlem sonrası anında (`notify_portfolio_updated`).
+  - `portfolio_updated`: giriş yapmış kullanıcıya saniyede 1 + işlem/transfer sonrası anında (`notify_portfolio_updated`).
+  - `alert_triggered`: fiyat alarmı tetiklendiğinde yalnızca sahibine gider (`notify_alert_triggered`, PR #136).
+  - `order_updated`: açık `LIMIT`/`STOP` emir `FILLED`, `REJECTED` veya `CANCELLED` durumuna geçtiğinde yalnızca sahibine gider (`notify_order_updated`, PR #136 & #148).
+- **Fiyat alarmları ve tetikleyici motoru (`backend/app/alerts/`, `backend/app/triggers/engine.py`, PR #136):**
+  - `POST/GET/DELETE /alerts`: hesap başına en fazla 20 aktif alarm (`422 TOO_MANY_ALERTS`), aktif olmayan alarm iptalinde `409 ALERT_NOT_ACTIVE`.
+  - Arka plan görevi saniyede bir yalnızca taze sembollerde (`QuoteGuard.is_tradeable`) alarmları (`ABOVE`/`BELOW`, `FOR UPDATE` ile tek seferlik) ve açık `LIMIT`/`STOP` emirlerini (`fill_open_order`) tetikler; bayat fiyatta hiçbir şey tetiklenmez.
 - **Hazırlık ve Yedekleme (`ops/backup.sh`, `ops/restore.sh`, `GET /ready`, PR #110):**
   - `GET /ready`: PostgreSQL `SELECT 1` (2 sn zaman aşımı; erişilemezse `503`) + piyasa durumu (`HEALTHY|DOWN`, `symbols_open`).
   - `ops/backup.sh`: `pg_dump -Fc`, `umask 077`, son 7 yedek saklama.
@@ -49,7 +54,8 @@ Sistem canlı piyasa fiyatlarını Binance'ın API anahtarı gerektirmeyen açı
   - `market_value = quantity × bid`
   - `unrealized_pnl = market_value − cost_basis`
   - `equity = cash + Σ market_value`
-  - `build_portfolio` nakit, gerçekleşmiş K/Z toplamı ve açık pozisyonları **tek bir CTE SQL sorgusunda** okur (`PR #113`, `test_portfolio_consistent_read.py`); böylece eşzamanlı bir işlem sırasında `cash` ile `positions` arasında tutarsız okuma oluşmaz.
+  - `net_deposits = INITIAL + DEPOSIT − WITHDRAW` (para yatırma/çekme kâr/zarar sayılmaz; PR #136)
+  - `build_portfolio` nakit, gerçekleşmiş K/Z toplamı, net yatırılan tutar (`net_deposits`) ve açık pozisyonları **tek bir CTE SQL sorgusunda** okur (`PR #113`, #136, `test_portfolio_consistent_read.py`); böylece eşzamanlı bir işlem sırasında `cash` ile `positions` arasında tutarsız okuma oluşmaz.
 - **Portföy geçmişi (`backend/app/portfolio/snapshots.py`, PR #77):**
   - Arka plan görevi dakikada bir `portfolio_snapshots` tablosuna kayıt alır; fiyatı bayat veya eksik olan dakikalarda değer uydurmaz, o dakikayı atlar.
   - `GET /portfolio/history?range=1h|1d|7d|30d`: uzun aralıklarda (`7d` için **10 dakikalık**, `30d` için **1 saatlik** kovalar) PostgreSQL `date_bin` + `ROW_NUMBER()` ile kova başına en güncel örneği döner.
@@ -59,21 +65,22 @@ Sistem canlı piyasa fiyatlarını Binance'ın API anahtarı gerektirmeyen açı
 
 ## 4. Ölçüm Sonuçları (Gecikme ve Kesinti)
 
-### 4.1 Canlı Fiyat Gecikmesi (10 Dakika / 600.92 sn)
+### 4.1 Canlı Fiyat Gecikmesi (10 Dakika / 600.92 sn) ve `perf_counter()` Yeniden Ölçümü
 
-- **Ölçüm penceresi (UTC):** `2026-12-15T11:12:22Z` → `2026-12-15T11:22:23Z` (600 SSE `quote` olayı, 3.000 fiyat örneği, 60 adet `GET /markets` ölçümü, kesintisiz `HEALTHY` / `source: "live"`).
-- **Ayrıntılı kayıt:** `docs/kabul/3.15-gecikme-ve-kesinti-olcumu.md` · **Betik:** `scripts/measure_latency.py` (PR #132)
+- **10 dakikalık ölçüm penceresi (UTC):** `2026-12-15T11:12:22Z` → `2026-12-15T11:22:23Z` (600 SSE `quote` olayı, 3.000 fiyat örneği, kesintisiz `HEALTHY` / `source: "live"`, 5 sn bayatlama eşiği **0 aşım**).
+- **Ayrıntılı kayıt:** `docs/kabul/3.15-gecikme-ve-kesinti-olcumu.md` · **Betik:** `scripts/measure_latency.py` (PR #132, #142)
+- **`GET /markets` ve SSE aralık notu:** İlk 10 dakikalık koşuda `time.monotonic()` (Windows'ta ~15.6 ms adım) ve SSE döngüsü içinde senkron `/markets` yoklaması kullanıldığı için `/markets` `0 / 15 / 31 / 32 ms` basamaklarına yuvarlanmıştı. Issue #139 (PR #142) ile betik `time.perf_counter()` ve ayrı `/markets` iş parçacığına geçirilerek 60 saniyelik yeniden ölçüm (`--duration 60 --markets-interval 1`, `2026-12-15T12:21:10Z → 12:22:10Z`, kırpılan negatif saat kayması `0`, hata `0`) alınmıştır; aşağıdaki tabloda `GET /markets` satırı bu yüksek çözünürlüklü ölçümü gösterir:
 
 | Metrik / Sembol | Örnek | En İyi (ms) | Ortalama (ms) | p50 (ms) | p95 (ms) | p99 (ms) | En Kötü (ms) | >5 sn Aşım |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Genel (5 sembol toplamı)** | 3000 | 0.0 | **178.7** | 71.9 | 708.6 | 1238.1 | **2808.1** | **0** |
-| `BTCUSDT` fiyat yaşı | 600 | 0.0 | 44.2 | 23.5 | 150.2 | 289.0 | 729.2 | 0 |
-| `ETHUSDT` fiyat yaşı | 600 | 0.7 | 69.5 | 38.2 | 235.3 | 437.8 | 652.6 | 0 |
-| `BNBUSDT` fiyat yaşı | 600 | 0.7 | 211.2 | 135.6 | 700.8 | 922.8 | 1116.4 | 0 |
-| `SOLUSDT` fiyat yaşı | 600 | 0.4 | 271.5 | 153.0 | 911.8 | 1537.3 | 2656.1 | 0 |
-| `XRPUSDT` fiyat yaşı | 600 | 0.7 | 297.1 | 159.4 | 1060.3 | 1508.5 | 2808.1 | 0 |
-| SSE `quote` teslim aralığı | 599 | 968.0 | 1000.9 | 1000.0 | 1016.0 | 1016.0 | 1032.0 | - |
-| `GET /markets` HTTP yanıtı | 60 | 0.0 | 12.5 | 15.0 | 31.0 | 32.0 | 32.0 | - |
+| **Genel fiyat yaşı (10 dk, 5 sembol)** | 3000 | 0.0 | **178.7** | 71.9 | 708.6 | 1238.1 | **2808.1** | **0** |
+| `BTCUSDT` fiyat yaşı (10 dk) | 600 | 0.0 | 44.2 | 23.5 | 150.2 | 289.0 | 729.2 | 0 |
+| `ETHUSDT` fiyat yaşı (10 dk) | 600 | 0.7 | 69.5 | 38.2 | 235.3 | 437.8 | 652.6 | 0 |
+| `BNBUSDT` fiyat yaşı (10 dk) | 600 | 0.7 | 211.2 | 135.6 | 700.8 | 922.8 | 1116.4 | 0 |
+| `SOLUSDT` fiyat yaşı (10 dk) | 600 | 0.4 | 271.5 | 153.0 | 911.8 | 1537.3 | 2656.1 | 0 |
+| `XRPUSDT` fiyat yaşı (10 dk) | 600 | 0.7 | 297.1 | 159.4 | 1060.3 | 1508.5 | 2808.1 | 0 |
+| SSE `quote` teslim aralığı (10 dk / 60 sn `perf_counter`) | 599 / 59 | 968.0 / 996.6 | 1000.9 / **1001.0** | 1000.0 / 1001.1 | 1016.0 / 1003.5 | 1016.0 / 1005.3 | 1032.0 / 1005.3 | - |
+| `GET /markets` HTTP yanıtı (`perf_counter`, #139) | 60 | **2.7** | **4.9** | 4.5 | 6.8 | 13.2 | **13.2** | - |
 
 ### 4.2 Gerçek Docker Ağ Kesintisi ve Toparlanma Ölçümü
 
