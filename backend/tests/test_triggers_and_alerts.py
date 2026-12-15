@@ -33,7 +33,7 @@ from app.main import app
 from app.market.guard import QuoteGuard
 from app.market.provider import QuoteStore
 from app.models import Account, CashEntry, Order, PriceAlert
-from app.orders.quotes import Quote, QuoteSource
+from app.orders.quotes import Quote, QuoteSource, QuoteStale
 from app.portfolio.router import get_portfolio_clock
 from app.stream.broadcaster import notify_alert_triggered, notify_order_updated
 from app.stream.router import generate_stream_events
@@ -635,3 +635,137 @@ async def test_portfolio_and_sse_include_net_deposits(client):
             await gen.aclose()
     finally:
         app.dependency_overrides.pop(get_portfolio_clock, None)
+
+
+# ---------------------------------------------------------------------------
+# 8. K1 inceleme doğrulamaları: 409 ALERT_NOT_ACTIVE, yazma anı tazelik, gerçek fill & OpenAPI
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_cancel_triggered_or_cancelled_alert_returns_409_and_preserves_history(client):
+    """TRIGGERED veya CANCELLED alarm iptal edilemez (409 ALERT_NOT_ACTIVE), geçmişi korunur."""
+    await _register_and_login(client, "cancel409@example.com")
+    r_create = await client.post(
+        "/alerts",
+        json={"symbol": "BTCUSDT", "direction": "ABOVE", "price": "100000.00"},
+    )
+    assert r_create.status_code == 201
+    alert_id = r_create.json()["id"]
+
+    clock = FakeClock(NOW)
+    store = QuoteStore()
+    store.update(_make_quote("BTCUSDT", bid="100100.00", ask="100110.00", received_at=clock.now()))
+    guard = QuoteGuard(store=store, clock=clock, stale_seconds=5, symbols=["BTCUSDT"])
+
+    a_cnt, _ = await process_triggers_once(quotes=guard, clock=clock, symbols=["BTCUSDT"])
+    assert a_cnt == 1
+
+    # Tetiklenmiş alarmı iptal denemesi -> 409 ALERT_NOT_ACTIVE
+    r_del = await client.delete(f"/alerts/{alert_id}")
+    assert r_del.status_code == 409
+    assert r_del.json()["error"]["code"] == "ALERT_NOT_ACTIVE"
+
+    # Alarm hâlâ TRIGGERED ve triggered_at/triggered_price korunmuş olmalı
+    items = (await client.get("/alerts")).json()
+    matched = [a for a in items if a["id"] == alert_id]
+    assert len(matched) == 1
+    assert matched[0]["status"] == "TRIGGERED"
+    assert matched[0]["triggered_price"] == "100100.00000000"
+    assert matched[0]["triggered_at"] is not None
+
+    # İkinci kez iptal edilen ACTIVE alarm da 409 ALERT_NOT_ACTIVE döner
+    r2 = await client.post(
+        "/alerts",
+        json={"symbol": "BTCUSDT", "direction": "BELOW", "price": "90000.00"},
+    )
+    aid2 = r2.json()["id"]
+    assert (await client.delete(f"/alerts/{aid2}")).status_code == 200
+    r2_again = await client.delete(f"/alerts/{aid2}")
+    assert r2_again.status_code == 409
+    assert r2_again.json()["error"]["code"] == "ALERT_NOT_ACTIVE"
+
+
+@pytest.mark.asyncio
+async def test_alert_freshness_rechecked_at_write_time_prevents_stale_trigger(client):
+    """Tur başında taze olan fiyat, kilit alınıp yazma anında bayatlarsa alarm tetiklenmez."""
+    await _register_and_login(client, "recheck@example.com")
+    r = await client.post(
+        "/alerts",
+        json={"symbol": "BTCUSDT", "direction": "ABOVE", "price": "100000.00"},
+    )
+    assert r.status_code == 201
+    alert_id = r.json()["id"]
+
+    clock = FakeClock(NOW)
+    calls = 0
+
+    class _TurnStaleOnSecondRead:
+        def get_tradeable_quote(self, symbol: str) -> Quote:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return _make_quote(symbol, bid="100500.00", ask="100510.00", received_at=NOW)
+            raise QuoteStale("Yazma anında fiyat bayatladı")
+
+    sent: list[dict[str, Any]] = []
+    a_cnt, _ = await process_triggers_once(
+        quotes=_TurnStaleOnSecondRead(),
+        clock=clock,
+        symbols=["BTCUSDT"],
+        on_alert_triggered=lambda _uid, p: sent.append(p),
+    )
+    assert a_cnt == 0
+    assert sent == []
+    assert calls == 2
+
+    items = (await client.get("/alerts")).json()
+    assert items[0]["id"] == alert_id
+    assert items[0]["status"] == "ACTIVE"
+
+
+@pytest.mark.asyncio
+async def test_trigger_engine_fills_real_limit_buy_order_end_to_end(client, assets):
+    """Gerçek fill_open_order (#125) ile uçtan uca: OPEN LIMIT BUY -> tetik -> FILLED + SSE."""
+    user_id = await _register_and_login(client, "e2e-limit@example.com")
+    r_open = await client.post(
+        "/orders",
+        headers={"Idempotency-Key": str(uuid.uuid4())},
+        json={
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "type": "LIMIT",
+            "quantity": "0.01",
+            "limit_price": "100000.00",
+        },
+    )
+    assert r_open.status_code == 201
+    order_id = r_open.json()["order_id"]
+
+    clock = FakeClock(NOW)
+    store = QuoteStore()
+    store.update(_make_quote("BTCUSDT", bid="99900.00", ask="99950.00", received_at=clock.now()))
+    guard = QuoteGuard(store=store, clock=clock, stale_seconds=5, symbols=["BTCUSDT"])
+
+    events: list[tuple[uuid.UUID, dict[str, Any]]] = []
+    _, o_cnt = await process_triggers_once(
+        quotes=guard,
+        clock=clock,
+        symbols=["BTCUSDT"],
+        on_order_updated=lambda uid, p: events.append((uid, p)),
+    )
+    assert o_cnt == 1
+    assert len(events) == 1
+    assert events[0][0] == user_id
+    assert events[0][1]["order_id"] == order_id
+    assert events[0][1]["status"] == "FILLED"
+    assert events[0][1]["trade_id"] is not None
+
+
+def test_portfolio_out_openapi_requires_net_deposits():
+    """PortfolioOut şemasında net_deposits zorunlu (required) alan olarak yer almalı."""
+    app.openapi_schema = None
+    schema = app.openapi()
+    pf_schema = schema["components"]["schemas"]["PortfolioOut"]
+    assert "net_deposits" in pf_schema.get("required", [])
+

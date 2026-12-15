@@ -144,7 +144,8 @@ async def cancel_alert(
         ).scalar_one_or_none()
         if alert is None:
             raise AppError(404, "ALERT_NOT_FOUND", "Alarm bulunamadı.")
-        if alert.status != "CANCELLED":
-            alert.status = "CANCELLED"
-            await session.flush()
+        if alert.status != "ACTIVE":
+            raise AppError(409, "ALERT_NOT_ACTIVE", "Yalnızca aktif alarmlar iptal edilebilir.")
+        alert.status = "CANCELLED"
+        await session.flush()
         return to_alert_out(alert)

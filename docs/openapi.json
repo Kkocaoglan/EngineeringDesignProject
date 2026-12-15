@@ -636,7 +636,6 @@
             "type": "string"
           },
           "net_deposits": {
-            "default": "0.00000000",
             "title": "Net Deposits",
             "type": "string"
           },
@@ -666,7 +665,8 @@
           "realized_pnl",
           "unrealized_pnl",
           "valued_at",
-          "positions"
+          "positions",
+          "net_deposits"
         ],
         "title": "PortfolioOut",
         "type": "object"

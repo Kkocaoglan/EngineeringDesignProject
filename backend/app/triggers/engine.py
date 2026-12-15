@@ -34,6 +34,7 @@ from app.market.clock import Clock, SystemClock
 from app.models import Account, Order, PriceAlert
 from app.money import q8
 from app.orders.quotes import Quote, QuoteSource, QuoteStale, get_quote_source
+from app.orders.service import fill_open_order
 from app.stream.broadcaster import notify_alert_triggered, notify_order_updated
 
 logger = logging.getLogger(__name__)
@@ -44,26 +45,6 @@ FillOrderFn = Callable[
     [AsyncSession, uuid.UUID, QuoteSource],
     Awaitable[dict[str, Any] | None],
 ]
-
-_warned_missing_fill = False
-
-
-async def _default_fill_open_order(
-    session: AsyncSession,
-    order_id: uuid.UUID,
-    quotes: QuoteSource,
-) -> dict[str, Any] | None:
-    """#125 (fill_open_order) main'e girdiğinde otomatik bağlanır; henüz yoksa None döner."""
-    global _warned_missing_fill
-    from app.orders import service as orders_service
-
-    fn = getattr(orders_service, "fill_open_order", None)
-    if fn is None:
-        if not _warned_missing_fill:
-            logger.warning("fill_open_order henüz tanımlı değil (#125 bekleniyor); emir atlandı.")
-            _warned_missing_fill = True
-        return None
-    return await fn(session, order_id, quotes)
 
 
 def alert_triggered_by_quote(direction: str, target_price: Decimal, quote: Quote) -> bool:
@@ -96,11 +77,12 @@ async def _trigger_single_alert(
     session_factory: Callable[[], AsyncSession],
     alert_id: uuid.UUID,
     user_id: uuid.UUID,
-    quote: Quote,
+    quote_source: QuoteSource,
     clock: Clock,
     on_alert_triggered: Callable[[uuid.UUID, dict[str, Any]], None],
 ) -> bool:
-    """Tek bir alarmı atomik olarak ACTIVE -> TRIGGERED yapar; başka turda tekrar tetiklenmez."""
+    """Tek bir alarmı atomik olarak ACTIVE -> TRIGGERED yapar; kilit sonrası tazeliği yeniden
+    doğrular, başka turda tekrar tetiklenmez."""
     payload: dict[str, Any] | None = None
     async with session_factory() as session:
         async with session.begin():
@@ -113,11 +95,15 @@ async def _trigger_single_alert(
             ).scalar_one_or_none()
             if alert is None:
                 return False
-            if not alert_triggered_by_quote(alert.direction, alert.price, quote):
+            try:
+                fresh_quote = quote_source.get_tradeable_quote(alert.symbol)
+            except QuoteStale:
+                return False
+            if not alert_triggered_by_quote(alert.direction, alert.price, fresh_quote):
                 return False
             alert.status = "TRIGGERED"
             alert.triggered_at = clock.now()
-            alert.triggered_price = q8(quote.bid)
+            alert.triggered_price = q8(fresh_quote.bid)
             await session.flush()
             payload = to_alert_out(alert).model_dump()
 
@@ -133,7 +119,7 @@ async def process_triggers_once(
     quotes: QuoteSource | None = None,
     clock: Clock | None = None,
     symbols: Sequence[str] | None = None,
-    fill_order_fn: FillOrderFn | None = None,
+    fill_order_fn: FillOrderFn = fill_open_order,
     on_alert_triggered: Callable[[uuid.UUID, dict[str, Any]], None] = notify_alert_triggered,
     on_order_updated: Callable[[uuid.UUID, dict[str, Any]], None] = notify_order_updated,
 ) -> tuple[int, int]:
@@ -146,7 +132,6 @@ async def process_triggers_once(
     target_symbols = [
         s.upper() for s in (symbols if symbols is not None else get_settings().symbol_list)
     ]
-    fill_fn = fill_order_fn if fill_order_fn is not None else _default_fill_open_order
 
     # 1. Yalnızca taze ve işleme açık sembolleri topla; bayat semboller tamamen atlanır.
     fresh_quotes: dict[str, Quote] = {}
@@ -212,7 +197,7 @@ async def process_triggers_once(
                 session_factory=session_factory,
                 alert_id=alert_id,
                 user_id=user_id,
-                quote=quote,
+                quote_source=quote_source,
                 clock=active_clock,
                 on_alert_triggered=on_alert_triggered,
             )
@@ -229,7 +214,7 @@ async def process_triggers_once(
             continue
         try:
             async with session_factory() as order_session:
-                updated = await fill_fn(order_session, order_id, quote_source)
+                updated = await fill_order_fn(order_session, order_id, quote_source)
             if updated is not None:
                 updated_orders += 1
                 on_order_updated(user_id, updated)
@@ -246,7 +231,7 @@ async def run_trigger_loop(
     quotes: QuoteSource | None = None,
     clock: Clock | None = None,
     symbols: Sequence[str] | None = None,
-    fill_order_fn: FillOrderFn | None = None,
+    fill_order_fn: FillOrderFn = fill_open_order,
 ) -> None:
     """Arka planda saniyede bir tetikleme turu çalıştırır; hata olsa da görev ölmez."""
     while True:
