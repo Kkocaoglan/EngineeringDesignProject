@@ -227,6 +227,32 @@
             ],
             "title": "Bid"
           },
+          "fee_rate": {
+            "title": "Fee Rate",
+            "type": "string"
+          },
+          "min_notional": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Notional"
+          },
+          "min_qty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Qty"
+          },
           "received_at": {
             "anyOf": [
               {
@@ -249,6 +275,17 @@
             ],
             "title": "Spread"
           },
+          "step_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Size"
+          },
           "symbol": {
             "title": "Symbol",
             "type": "string"
@@ -260,7 +297,11 @@
         },
         "required": [
           "symbol",
-          "tradeable"
+          "tradeable",
+          "step_size",
+          "min_qty",
+          "min_notional",
+          "fee_rate"
         ],
         "title": "MarketItem",
         "type": "object"
@@ -1472,7 +1513,7 @@
     },
     "/markets": {
       "get": {
-        "description": "Tüm sembollerin son fiyat ve durumunu döner.",
+        "description": "Tüm sembollerin son fiyat, işlem durumu, borsa kuralları ve komisyon oranını döner.",
         "operationId": "get_markets_markets_get",
         "responses": {
           "200": {

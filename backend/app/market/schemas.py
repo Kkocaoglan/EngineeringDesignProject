@@ -10,6 +10,10 @@ class MarketItem(BaseModel):
     spread: str | None = None
     received_at: str | None = None
     tradeable: bool
+    step_size: str | None
+    min_qty: str | None
+    min_notional: str | None
+    fee_rate: str
 
 
 class CandleItem(BaseModel):
