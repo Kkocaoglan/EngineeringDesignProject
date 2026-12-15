@@ -126,7 +126,9 @@ Tetiklenme: ABOVE için bid >= price, BELOW için bid <= price; yalnızca taze f
 GET /portfolio
 → {"cash":"...","equity":"...","realized_pnl":"...","unrealized_pnl":"...","valued_at":"...",
    "positions":[{"symbol":"BTCUSDT","quantity":"...","avg_cost":"...","market_value":"...","unrealized_pnl":"..."}],
-   "net_deposits":"..."}   net_deposits = INITIAL + DEPOSIT − WITHDRAW; para yatırmak kâr sayılmaz
+   "net_deposits":"...","stale":false}
+   net_deposits = INITIAL + DEPOSIT − WITHDRAW; para yatırmak kâr sayılmaz.
+   stale: en az bir açık pozisyon bayat (bellekteki son) fiyatla değerlendiyse true, aksi halde false.
 GET /portfolio/history?range=1d   (range: 1h|1d|7d|30d; taken_at artan sırada)
 → 200 [{"taken_at":"...","equity":"..."}]
 → 401 NOT_AUTHENTICATED · 422 geçersiz range
@@ -157,3 +159,4 @@ event: order_updated     data: {emir}    (FILLED, REJECTED, CANCELLED olunca; ya
 | 15 Ara | #122 | Cüzdan (yatırma/çekme), `available_cash`, limit/stop emir, fiyat alarmı, yeni SSE olayları, `net_deposits` |
 | 15 Ara | #136 | `DELETE /alerts/{id}`: aktif olmayan alarm için 409 ALERT_NOT_ACTIVE |
 | 16 Ara | #71 | `GET /markets`: `step_size`, `min_qty`, `min_notional` (assets tablosundan, yoksa `null`) ve `fee_rate` alanları eklendi |
+| 16 Ara | #70 | `GET /portfolio` ve SSE `portfolio_updated`: bayat fiyatla değerleme durumu için `stale: bool` eklendi |

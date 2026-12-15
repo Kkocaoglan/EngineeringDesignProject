@@ -12,7 +12,8 @@ from starlette.requests import Request
 from app.config import get_settings
 from app.main import app
 from app.market.binance import BinanceProvider
-from app.market.provider import QuoteStore
+from app.market.guard import QuoteGuard
+from app.market.provider import QuoteStore, get_quote_store
 from app.orders.quotes import Quote, get_quote_source
 from app.portfolio.router import get_portfolio_clock
 from app.stream.router import generate_stream_events
@@ -65,6 +66,7 @@ async def test_initial_portfolio_has_starting_cash_and_no_positions(client, asse
         "valued_at": "2026-10-18T12:00:00.000Z",
         "positions": [],
         "net_deposits": "10000.00000000",
+        "stale": False,
     }
 
 
@@ -104,6 +106,7 @@ async def test_worked_example_over_http(client, assets, market):
             }
         ],
         "net_deposits": "10000.00000000",
+        "stale": False,
     }
 
 
@@ -192,5 +195,137 @@ async def test_order_execution_immediately_pushes_portfolio_updated_on_stream(
     assert len(updated_pf["positions"]) == 1
     assert updated_pf["positions"][0]["symbol"] == "BTCUSDT"
     assert updated_pf["positions"][0]["quantity"] == "0.05000000"
+    assert updated_pf["stale"] is False
 
     await gen.aclose()
+
+
+async def test_portfolio_and_sse_mark_stale_true_when_quote_expires_with_fake_clock(
+    client, assets
+):
+    """Issue #70: FakeClock ilerleyince açık pozisyon bellekteki son fiyatla değerlenir
+    ve hem GET /portfolio hem SSE portfolio_updated stale=True döner."""
+    clock = FakeClock(NOW)
+    store = QuoteStore()
+    store.update(
+        Quote("BTCUSDT", Decimal("100000"), Decimal("100010"), Decimal("10"), Decimal("10"), NOW)
+    )
+    guard = QuoteGuard(
+        store=store,
+        clock=clock,
+        stale_seconds=5,
+        symbols=["BTCUSDT", "ETHUSDT"],
+    )
+    app.dependency_overrides[get_quote_store] = lambda: store
+    app.dependency_overrides[get_quote_source] = lambda: guard
+    app.dependency_overrides[get_portfolio_clock] = lambda: clock
+    try:
+        await login(client, "bayat@example.com")
+        await order(client, "BUY", "0.01")
+
+        # 1) Fiyat taze iken GET /portfolio stale=False döner
+        fresh_resp = await client.get("/portfolio")
+        assert fresh_resp.status_code == 200
+        fresh_body = fresh_resp.json()
+        assert fresh_body["stale"] is False
+        assert fresh_body["positions"][0]["market_value"] == "1000.00000000"
+
+        # 2) FakeClock 6 saniye ileri sarılır (> quote_stale_seconds=5)
+        clock.advance(6)
+
+        stale_resp = await client.get("/portfolio")
+        assert stale_resp.status_code == 200
+        stale_body = stale_resp.json()
+        assert stale_body["stale"] is True
+        assert stale_body["valued_at"] == "2026-10-18T12:00:06.000Z"
+        assert stale_body["positions"][0]["market_value"] == "1000.00000000"
+        assert stale_body["equity"] == fresh_body["equity"]
+
+        # 3) SSE portfolio_updated olayı da aynı bayat durumda stale=True döner
+        session_cookie = client.cookies.get("session")
+        assert session_cookie
+        provider = BinanceProvider(store=store, symbols=["BTCUSDT", "ETHUSDT"])
+        provider._connected = True
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/stream",
+            "headers": [(b"cookie", f"session={session_cookie}".encode())],
+        }
+        async def receive():
+            await asyncio.sleep(3600)
+            return {"type": "http.disconnect"}
+
+        request = Request(scope, receive=receive)
+        sse_events: list[str] = []
+        async for chunk in generate_stream_events(
+            settings=get_settings(),
+            store=store,
+            provider=provider,
+            clock=clock,
+            request=request,
+            interval_seconds=0,
+            quotes=guard,
+        ):
+            sse_events.append(chunk)
+        pf_chunks = [c for c in sse_events if c.startswith("event: portfolio_updated\n")]
+        assert len(pf_chunks) == 1
+        sse_pf = json.loads(pf_chunks[0].split("data: ")[1])
+        assert sse_pf["stale"] is True
+        assert sse_pf["positions"][0]["market_value"] == "1000.00000000"
+
+        # 4) Yeni taze fiyat gelince stale tekrar False olur
+        store.update(
+            Quote(
+                "BTCUSDT",
+                Decimal("101000"),
+                Decimal("101010"),
+                Decimal("10"),
+                Decimal("10"),
+                clock.now(),
+            )
+        )
+        recovered_resp = await client.get("/portfolio")
+        assert recovered_resp.status_code == 200
+        recovered_body = recovered_resp.json()
+        assert recovered_body["stale"] is False
+        assert recovered_body["positions"][0]["market_value"] == "1010.00000000"
+    finally:
+        app.dependency_overrides.pop(get_quote_store, None)
+        app.dependency_overrides.pop(get_quote_source, None)
+        app.dependency_overrides.pop(get_portfolio_clock, None)
+
+
+async def test_portfolio_without_open_positions_is_not_stale_when_quotes_expire(client, assets):
+    """Açık pozisyon yoksa fiyatlar bayat olsa dahi portföy tamamen nakitten oluşur: stale=False."""
+    clock = FakeClock(NOW)
+    store = QuoteStore()
+    store.update(
+        Quote("BTCUSDT", Decimal("100000"), Decimal("100010"), Decimal("10"), Decimal("10"), NOW)
+    )
+    guard = QuoteGuard(
+        store=store,
+        clock=clock,
+        stale_seconds=5,
+        symbols=["BTCUSDT", "ETHUSDT"],
+    )
+    app.dependency_overrides[get_quote_store] = lambda: store
+    app.dependency_overrides[get_quote_source] = lambda: guard
+    app.dependency_overrides[get_portfolio_clock] = lambda: clock
+    try:
+        await login(client, "nakit@example.com")
+        clock.advance(10)
+        resp = await client.get("/portfolio")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["positions"] == []
+        assert body["stale"] is False
+    finally:
+        app.dependency_overrides.pop(get_quote_store, None)
+        app.dependency_overrides.pop(get_quote_source, None)
+        app.dependency_overrides.pop(get_portfolio_clock, None)
+
+
+def test_portfolio_openapi_marks_stale_required():
+    schema = app.openapi()["components"]["schemas"]["PortfolioOut"]
+    assert "stale" in set(schema["required"])

@@ -173,6 +173,7 @@ async def test_stream_emits_portfolio_updated_periodically_and_on_trade_notifica
                 )
             ],
             net_deposits="10000.00000000",
+            stale=False,
         )
 
     monkeypatch.setattr(stream_router, "build_portfolio", fake_build_portfolio)
