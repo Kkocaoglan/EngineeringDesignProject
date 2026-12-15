@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 
+from app.alerts.router import router as alerts_router
 from app.auth.router import router as auth_router
 from app.config import Settings, get_settings
 from app.db import engine
@@ -28,6 +29,7 @@ from app.orders.router import router as orders_router
 from app.portfolio.router import router as portfolio_router
 from app.portfolio.snapshots import run_snapshot_loop
 from app.stream.router import router as stream_router
+from app.triggers.engine import run_trigger_loop
 
 settings = get_settings()
 
@@ -67,11 +69,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         provider.load_snapshot()
         market_task = asyncio.create_task(provider.run_forever())
     snapshot_task = asyncio.create_task(run_snapshot_loop())
+    trigger_task = asyncio.create_task(run_trigger_loop())
     try:
         yield
     finally:
         get_quote_store().set_on_update(None)
-        for task in (market_task, kline_task, snapshot_task):
+        for task in (market_task, kline_task, snapshot_task, trigger_task):
             if task is not None:
                 task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -117,6 +120,7 @@ app.include_router(orders_router)
 app.include_router(market_router)
 app.include_router(portfolio_router)
 app.include_router(stream_router)
+app.include_router(alerts_router)
 
 
 _ready_log = logging.getLogger("app.ready")
