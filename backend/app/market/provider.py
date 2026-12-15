@@ -4,9 +4,13 @@ Binance adaptörü bu arayüzün arkasında durur; ileride REPLAY ve başka bors
 aynı arayüzü uygulayıp buraya takılacak. Quote tipi K1'in sözleşmesidir (app.orders.quotes).
 """
 
+import logging
+from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
 from app.orders.quotes import Quote
+
+logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -32,11 +36,21 @@ class MarketDataProvider(Protocol):
 class QuoteStore:
     """Son fiyatlar bellekte: {symbol: Quote}. Tek süreç (uvicorn --workers 1) için yeterli."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_update: Callable[[Quote], None] | None = None) -> None:
         self._quotes: dict[str, Quote] = {}
+        self._on_update = on_update
+
+    def set_on_update(self, callback: Callable[[Quote], None] | None) -> None:
+        """Opsiyonel fiyat dinleyicisini bağlar/kaldırır (ör. replay/random mum beslemesi)."""
+        self._on_update = callback
 
     def update(self, quote: Quote) -> None:
         self._quotes[quote.symbol] = quote
+        if self._on_update is not None:
+            try:
+                self._on_update(quote)
+            except Exception as exc:
+                logger.warning("QuoteStore dinleyicisinde hata: %r", exc, exc_info=True)
 
     def get(self, symbol: str) -> Quote | None:
         return self._quotes.get(symbol)
