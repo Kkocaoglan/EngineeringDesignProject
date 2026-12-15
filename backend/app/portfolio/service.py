@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import AppError
 from app.market.clock import Clock, iso_utc
 from app.market.provider import QuoteStore
-from app.models import Account, Position, Trade
+from app.models import Account, CashEntry, Position, Trade
 from app.money import fmt, mul, q8, ratio_of
 from app.orders.quotes import QuoteSource, QuoteStale
 from app.portfolio.schemas import PortfolioOut, PositionOut
@@ -52,6 +52,7 @@ class PortfolioValuation:
     unrealized_pnl: Decimal
     valued_at: datetime
     positions: list[ValuedPosition]
+    net_deposits: Decimal = Decimal("0")
 
 
 def value_position(
@@ -82,6 +83,7 @@ def value_portfolio(
     positions: Sequence[PositionInput],
     bids: Mapping[str, Decimal],
     valued_at: datetime,
+    net_deposits: Decimal = Decimal("0"),
 ) -> PortfolioValuation:
     """Nakit, gerçekleşmiş K/Z, açık pozisyonlar ve bid fiyatlarından portföy özetini hesaplar."""
     valued_positions: list[ValuedPosition] = []
@@ -109,6 +111,7 @@ def value_portfolio(
         unrealized_pnl=total_unrealized,
         valued_at=valued_at,
         positions=valued_positions,
+        net_deposits=q8(net_deposits),
     )
 
 
@@ -130,6 +133,7 @@ def to_portfolio_out(v: PortfolioValuation) -> PortfolioOut:
             )
             for vp in v.positions
         ],
+        net_deposits=fmt(v.net_deposits),
     )
 
 
@@ -171,16 +175,30 @@ async def build_portfolio(
         .group_by(Trade.account_id)
         .cte("realized")
     )
+    net_deposits_cte = (
+        select(
+            CashEntry.account_id.label("account_id"),
+            func.sum(CashEntry.amount).label("net_deposits"),
+        )
+        .where(
+            CashEntry.account_id.in_(select(acct_cte.c.account_id)),
+            CashEntry.kind.in_(("INITIAL", "DEPOSIT", "WITHDRAW")),
+        )
+        .group_by(CashEntry.account_id)
+        .cte("net_dep")
+    )
     stmt = (
         select(
             acct_cte.c.cash,
             func.coalesce(realized_cte.c.realized_total, Decimal("0")).label("realized_total"),
+            func.coalesce(net_deposits_cte.c.net_deposits, Decimal("0")).label("net_deposits"),
             Position.symbol,
             Position.quantity,
             Position.cost_basis,
         )
         .select_from(acct_cte)
         .outerjoin(realized_cte, realized_cte.c.account_id == acct_cte.c.account_id)
+        .outerjoin(net_deposits_cte, net_deposits_cte.c.account_id == acct_cte.c.account_id)
         .outerjoin(
             Position,
             and_(Position.account_id == acct_cte.c.account_id, Position.quantity > 0),
@@ -193,6 +211,7 @@ async def build_portfolio(
 
     cash = rows[0].cash
     realized_total = Decimal(str(rows[0].realized_total))
+    net_deposits = Decimal(str(rows[0].net_deposits))
     inputs = [
         PositionInput(symbol=row.symbol, quantity=row.quantity, cost_basis=row.cost_basis)
         for row in rows
@@ -206,5 +225,6 @@ async def build_portfolio(
         positions=inputs,
         bids=bids,
         valued_at=clock.now(),
+        net_deposits=net_deposits,
     )
     return to_portfolio_out(valuation)

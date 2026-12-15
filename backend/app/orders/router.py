@@ -1,4 +1,4 @@
-"""POST /orders ve GET /trades (K1 · Hafta 2 · görev 1.9)."""
+"""POST/GET/DELETE /orders ve GET /trades (K1 · görev 1.9 / #125)."""
 
 import base64
 import uuid
@@ -16,8 +16,22 @@ from app.errors import AppError
 from app.models import Account, Trade, User
 from app.money import fmt
 from app.orders.quotes import QuoteSource, get_quote_source
-from app.orders.schemas import OrderIn, OrderOut, TradeOut, TradePage
-from app.orders.service import OrderRequest, execute_order, iso_utc
+from app.orders.schemas import (
+    OpenOrderOut,
+    OrderIn,
+    OrderItemOut,
+    OrderOut,
+    OrderStatus,
+    TradeOut,
+    TradePage,
+)
+from app.orders.service import (
+    OrderRequest,
+    cancel_order,
+    execute_order,
+    iso_utc,
+    list_orders,
+)
 from app.ratelimit import order_limiter
 
 router = APIRouter(tags=["orders"])
@@ -34,7 +48,11 @@ def _parse_key(raw: str | None) -> uuid.UUID:
         raise AppError(400, "IDEMPOTENCY_KEY_INVALID", "Idempotency-Key bir UUID olmalı.") from exc
 
 
-@router.post("/orders", status_code=status.HTTP_201_CREATED, response_model=OrderOut)
+@router.post(
+    "/orders",
+    status_code=status.HTTP_201_CREATED,
+    response_model=OrderOut | OpenOrderOut,
+)
 async def create_order(
     body: OrderIn,
     user: UserDep,
@@ -48,9 +66,32 @@ async def create_order(
         symbol=body.symbol,
         side=body.side,
         quantity=Decimal(body.quantity),
-        expected_price=Decimal(body.expected_price) if body.expected_price else None,
+        expected_price=Decimal(body.expected_price) if body.expected_price is not None else None,
+        order_type=body.type,
+        limit_price=Decimal(body.limit_price) if body.limit_price is not None else None,
+        stop_price=Decimal(body.stop_price) if body.stop_price is not None else None,
     )
     return await execute_order(session, user.id, req, quotes)
+
+
+@router.get("/orders", response_model=list[OrderItemOut])
+async def get_orders(
+    user: UserDep,
+    session: SessionDep,
+    order_status: Annotated[OrderStatus, Query(alias="status")] = "OPEN",
+) -> list[dict]:
+    """Kullanıcının emirlerini duruma göre (varsayılan OPEN) en yeniden eskiye listeler."""
+    return await list_orders(session, user.id, order_status)
+
+
+@router.delete("/orders/{order_id}", response_model=OrderItemOut)
+async def delete_order(
+    order_id: uuid.UUID,
+    user: UserDep,
+    session: SessionDep,
+) -> dict:
+    """Açık emri iptal eder. Başkasının emri de 404 döner; açık değilse 409."""
+    return await cancel_order(session, user.id, order_id)
 
 
 def _encode_cursor(trade: Trade) -> str:

@@ -115,7 +115,7 @@ alarm = {"id","symbol","direction","price","status":"ACTIVE|TRIGGERED|CANCELLED"
          "triggered_at","triggered_price"}
 → 422 TOO_MANY_ALERTS (hesap başına en fazla 20 aktif) · 422 FILTER_VIOLATION (bilinmeyen sembol)
 GET /alerts → 200 [alarm]   (önce aktifler, sonra son 20 tetiklenen)
-DELETE /alerts/{id} → 200 {alarm, status:"CANCELLED"} · 404 ALERT_NOT_FOUND
+DELETE /alerts/{id} → 200 {alarm, status:"CANCELLED"} · 404 ALERT_NOT_FOUND · 409 ALERT_NOT_ACTIVE (yalnızca ACTIVE alarm iptal edilir; tetiklenen alarmın geçmişi korunur)
 Tetiklenme: ABOVE için bid >= price, BELOW için bid <= price; yalnızca taze fiyatla ve bir kez.
 
 ## Portföy (K3)
@@ -151,3 +151,4 @@ event: order_updated     data: {emir}    (FILLED, REJECTED, CANCELLED olunca; ya
 | 14 Ara | #100 | 422 VALIDATION_ERROR biçimi, 413 PAYLOAD_TOO_LARGE |
 | 14 Ara | #77 | `GET /portfolio/history` range değerleri ve hata kodları |
 | 15 Ara | #122 | Cüzdan (yatırma/çekme), `available_cash`, limit/stop emir, fiyat alarmı, yeni SSE olayları, `net_deposits` |
+| 15 Ara | #136 | `DELETE /alerts/{id}`: aktif olmayan alarm için 409 ALERT_NOT_ACTIVE |

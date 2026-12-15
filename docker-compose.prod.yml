@@ -1,0 +1,40 @@
+# Canli ortam override dosyasi (Docker Compose v2.24+ gerektirir: !reset ve !override).
+# Kullanim: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+services:
+  db:
+    restart: unless-stopped
+    ports: !reset []
+
+  backend:
+    restart: unless-stopped
+    ports: !reset []
+    # Uvicorn --workers 1 komutu docker-compose.yml'den miras alinir.
+    # /ready veritabani + piyasa durumunu raporlar; DB erisilemezse 503 doner.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile.prod
+    restart: unless-stopped
+    environment: !override
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    ports: !override
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:

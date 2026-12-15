@@ -18,6 +18,7 @@ class PortfolioOut(BaseModel):
     unrealized_pnl: str
     valued_at: str
     positions: list[PositionOut]
+    net_deposits: str
 
 
 class PortfolioHistoryPoint(BaseModel):

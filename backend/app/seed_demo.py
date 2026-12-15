@@ -101,6 +101,17 @@ async def _post_auth(
         await sleep(_retry_after(resp))
 
 
+def _keep_session(client: httpx.AsyncClient, resp: httpx.Response) -> None:
+    """Oturum çerezini istemciye elle yazar.
+
+    Canlıda COOKIE_SECURE=true iken çerez `Secure` işaretlidir; betik backend'e konteyner içinden
+    http:// ile bağlandığında httpx bu çerezi sonraki isteklerde göndermez ve emirler 401 alır.
+    """
+    value = resp.cookies.get("session")
+    if value:
+        client.cookies.set("session", value)
+
+
 async def _ensure_logged_in(
     client: httpx.AsyncClient,
     email: str,
@@ -111,6 +122,7 @@ async def _ensure_logged_in(
     creds = {"email": email, "password": password}
     login_resp = await _post_auth(client, "/auth/login", creds, sleep)
     if login_resp.status_code == 200:
+        _keep_session(client, login_resp)
         return
     if login_resp.status_code != 401:
         raise SeedError(_format_http_error("Giriş başarısız", login_resp))
@@ -127,6 +139,7 @@ async def _ensure_logged_in(
     login_resp = await _post_auth(client, "/auth/login", creds, sleep)
     if login_resp.status_code != 200:
         raise SeedError(_format_http_error("Kayıt sonrası giriş başarısız", login_resp))
+    _keep_session(client, login_resp)
 
 
 async def _place_order(

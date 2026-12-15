@@ -265,3 +265,33 @@ async def test_run_masks_custom_demo_password_in_output(monkeypatch, capsys):
     assert secret not in out
     assert DEFAULT_PASSWORD not in out
     assert "(DEMO_PASSWORD ile verildi)" in out
+
+
+async def test_secure_session_cookie_is_sent_over_plain_http():
+    """Canlıda çerez Secure işaretli; betik http:// ile bağlansa da oturumu kullanabilmeli."""
+    import httpx
+
+    from app.seed_demo import _ensure_logged_in
+
+    seen_cookies: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/login":
+            return httpx.Response(
+                200,
+                json={"id": "x", "email": "demo@example.com"},
+                headers={"Set-Cookie": "session=abc123; HttpOnly; Path=/; SameSite=lax; Secure"},
+            )
+        seen_cookies.append(request.headers.get("cookie"))
+        return httpx.Response(200, json={})
+
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://backend:8000"
+    ) as client:
+        await _ensure_logged_in(client, "demo@example.com", "DemoSifre2026", no_sleep)
+        await client.get("/me")
+
+    assert seen_cookies == ["session=abc123"]
