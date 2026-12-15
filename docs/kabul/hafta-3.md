@@ -6,11 +6,11 @@ Bu dosyayı K1 kanıtlarla hazırladı; "onay" alanlarını kontrol eden kişi d
 Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazıldı.
 
 ## K1 maddeleri (kontrol eden: K2)
-- [ ] ★ 50 paralel istek testi 10 kez üst üste geçiyor (gerçek bağlantılarla).
+- [x] ★ 50 paralel istek testi 10 kez üst üste geçiyor (gerçek bağlantılarla).
       Kanıt: `test_concurrency.py::test_50_parallel_buys_exactly_3_succeed` (#52, 18 Eki) + 10 tekrar çıktısı:
-      `for i in $(seq 10); do pytest -q tests/test_concurrency.py || break; done` çıktısı ____ · Onay: K2 ____
-- [ ] ★ Mutabakat 0 tutarsızlık. Kanıt: `python -m app.reconcile` çıktısı ____, `test_reconcile.py::test_mixed_scenario_leaves_zero_inconsistencies`, `test_reconcile_costs.py` (#56, #102) · Onay: K2 ____
-- [ ] Giriş sınırında 429. Kanıt: `test_rate_limit.py::test_login_is_limited_to_5_per_minute_per_email` (#53) · Onay: K2 ____
+      `for i in 1 2 3 4 5 6 7 8 9 10; do pytest -q tests/test_concurrency.py || exit 1; done` → **10/10 tekrar yeşil** (her tekrarda `10 passed`, toplam 100/100; gerçek PostgreSQL 16, `DB_POOL=null`) · Onay: K2 (Hatice)
+- [x] ★ Mutabakat 0 tutarsızlık. Kanıt: mevcut geliştirme veritabanında `docker compose exec backend python -m app.reconcile` çıktısı: `8 hesap denetlendi · 0 tutarsızlık` (ayrıca temiz klon boş DB denemesinde `0 hesap denetlendi · 0 tutarsızlık`); `test_reconcile.py::test_mixed_scenario_leaves_zero_inconsistencies` ve `test_reconcile_costs.py` (#56, #102) yerelde PostgreSQL 16 ile yeşil · Onay: K2 (Hatice)
+- [x] Giriş sınırında 429. Kanıt: `test_rate_limit.py::test_login_is_limited_to_5_per_minute_per_email` (#53) — K2 yerel ortamında PostgreSQL 16 ile doğrulandı (`pytest -q`, yeşil) · Onay: K2 (Hatice)
 
 ## K3 maddeleri (kontrol eden: K1)
 - [x] ★ İnternet kesme testi: emirler kapanıyor, gelince açılıyor, süreler kayıtlı. Kanıt: PR #109 (#50) `main`'de; `docs/kabul/3.12-replay-ve-kesinti-testi.md` (ve `docs/kabul/3.15-gecikme-ve-kesinti-olcumu.md` §2): `5.38 sn` içinde `409 QUOTE_STALE` + `DOWN` (`trades` değişmedi), `15.48 sn` içinde otomatik toparlanma + `201 Created`; `scripts/outage_test.py`, `backend/tests/test_outage_recovery.py::test_outage_closes_orders_and_reconnect_reopens_them`, `test_binance_provider_configures_ping_and_recovers_from_half_open_timeout` · Onay: K1 (Kayahan) — `3.12-replay-ve-kesinti-testi.md` ölçümleri (`5.38 sn` / `15.48 sn`), `scripts/outage_test.py` ve `test_outage_recovery.py` ile doğrulandı
@@ -24,3 +24,6 @@ Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazı
 ## K1 notu
 - Kesinti (3.12, PR #109) ve yedek/geri yükleme (3.13, PR #110) maddeleri `docs/kabul/3.12-replay-ve-kesinti-testi.md`, `docs/kabul/3.13-yedek-geri-yukleme.md`, `ops/backup.sh`, `ops/restore.sh`, `test_outage_recovery.py` ve `test_ready.py` kanıtlarıyla onaylandı.
 - `replay`/`random` internetsiz çalışma + bant ve mum/portföy grafikleri (PR #114 dahil) `test_replay_provider.py`, `test_random_walk.py`, `Navbar.tsx`, `test_candles.py`, `test_candles_followup.py`, `test_portfolio_history.py` ve `Portfolio.tsx` kanıtlarıyla onaylandı.
+
+## K2 notu
+- K1 maddeleri K2 bilgisayarında gerçek PostgreSQL 16 üzerinde 10 tekrarlı `pytest -q tests/test_concurrency.py` (10/10, her tekrarda `10 passed`), canlı `python -m app.reconcile` (`8 hesap denetlendi · 0 tutarsızlık`) ve `test_reconcile.py`/`test_reconcile_costs.py`/`test_rate_limit.py` (toplam `67 passed` paketi içinde) çalıştırılarak onaylandı; K2 ve K3 maddelerine dokunulmadı.
