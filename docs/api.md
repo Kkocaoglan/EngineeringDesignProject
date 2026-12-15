@@ -1,4 +1,8 @@
-# API Sözleşmesi (TASLAK — G2 toplantısında dondurulur, sonra değişiklik 3 kişinin onayıyla)
+# API Sözleşmesi (DONDURULDU — Kapı 0, #2)
+
+Sözleşme G2 toplantısında (6 Ekim 2026) üç kişi tarafından kabul edildi. Bundan sonra her
+değişiklik ayrı PR'da yapılır, bu dosya ile `docs/openapi.json` birlikte güncellenir ve PR üç
+kişinin onayıyla birleşir. Yapılan değişiklikler dosyanın sonundaki "Değişiklik kaydı"nda.
 
 Kurallar:
 - Tüm para ve miktar alanları STRING'dir: "1001.10010000"
@@ -85,3 +89,19 @@ GET /stream (SSE)
 event: quote             data: [{symbol, bid, ask, received_at}, ...]   (saniyede 1)
 event: market_status     data: {state: "HEALTHY|DOWN", source: "live|replay|random", symbols_closed: [...]}   (açılışta + durum değişince tekrar gönderilir)
 event: portfolio_updated data: {GET /portfolio biçimi}   (saniyede 1 + işlem sonrası)
+
+## Değişiklik kaydı (dondurma sonrası)
+| Tarih | PR | Değişiklik |
+|---|---|---|
+| 13 Eki | #34 | `POST /orders`: Idempotency-Key kuralı, `quantity`/`expected_price` string; `GET /trades` cevabı |
+| 19 Eki | #53 | 403 BAD_ORIGIN ve 429 kuralları; `GET /trades/{trade_id}` |
+| 21 Eki | #54 | `market_status` açılışta ve durum değişince gönderiliyor |
+| 27 Eki | #62 | `market_status.source` alanı (live, replay) |
+| 11 Kas | #63 | `source` değerlerine `random` eklendi |
+| 14 Ara | #66 | `GET /markets/{symbol}/candles` ayrıntıları (limit 1–500, 404, 422) |
+| 14 Ara | #104 | `GET /trades` elemanlarına `source` |
+| 14 Ara | #99 | Sayı alanlarında 12 tam + 8 ondalık hane sınırı |
+| 14 Ara | #101 | `cursor` en fazla 200 karakter, 400 BAD_CURSOR |
+| 14 Ara | #76 | Kayıt ucunda genel 429 sınırı |
+| 14 Ara | #100 | 422 VALIDATION_ERROR biçimi, 413 PAYLOAD_TOO_LARGE |
+| 14 Ara | #77 | `GET /portfolio/history` range değerleri ve hata kodları |
