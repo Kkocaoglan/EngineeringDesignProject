@@ -15,7 +15,7 @@ Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazı
       Kanıt: `test_db_trading_tables.py::test_trades_cannot_be_updated`, `test_trades_cannot_be_deleted`, `test_cash_entries_cannot_be_updated_or_deleted` (#31) · Onay: K2 ____
 
 ## K2 maddeleri (kontrol eden: K3)
-- [ ] Butona 5 kez hızlı basınca tek işlem; her hata koduna Türkçe mesaj; geçmiş yenilemeden güncelleniyor. Kanıt: Playwright akışları (#61) ____ · Onay: K3 ____
+- [x] Butona 5 kez hızlı basınca tek işlem; her hata koduna Türkçe mesaj; geçmiş yenilemeden güncelleniyor. Kanıt: `frontend/src/pages/Market.tsx` (`submitting` buton kilidi + `Idempotency-Key` koruması), `frontend/src/api/client.ts` (hata kodu → Türkçe mesaj eşlemesi + `client.test.ts` 9 test), `frontend/e2e/flows.e2e.ts` `Akış 2` (alım/satım sonrası geçmişte görünme), `Akış 3` (yetersiz bakiyede Türkçe hata + buton kilidi), `Akış 4` (cevap kaybında aynı `Idempotency-Key` ile tek işlem) — CI koşusu: https://github.com/Kkocaoglan/EngineeringDesignProject/actions/runs/49550714166 (`14 passed, 1 skipped`, Vitest `47 passed`) · Onay: K3 (Mehmet Arda Kırat) — `Market.tsx`, `client.ts`, `client.test.ts` ve Playwright `Akış 2–4` CI kanıtlarıyla doğrulandı
 
 ## K1 notu
 - Kapı 2 listesinde `kontrol eden: K1` olan K3 maddesi bulunmadığı için bu dosyada K1 onayı gerekmedi; K1 ve K2 maddelerine dokunulmadı.
