@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
+from app.account.router import router as account_router
 from app.auth.router import router as auth_router
 from app.config import get_settings
 from app.errors import AppError, app_error_handler, validation_error_handler
@@ -104,6 +105,7 @@ async def origin_check(request: Request, call_next):
 
 
 app.include_router(auth_router)
+app.include_router(account_router)
 app.include_router(orders_router)
 app.include_router(market_router)
 app.include_router(portfolio_router)
