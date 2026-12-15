@@ -8,8 +8,8 @@ Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazı
 ## K1 maddeleri (kontrol eden: K2)
 - [x] ★ 50 paralel istek testi 10 kez üst üste geçiyor (gerçek bağlantılarla).
       Kanıt: `test_concurrency.py::test_50_parallel_buys_exactly_3_succeed` (#52, 18 Eki) + 10 tekrar çıktısı:
-      `for i in 1..10; do pytest -q tests/test_concurrency.py; done` → **10/10 tekrar yeşil** (her tekrarda `10 passed`, toplam 100/100; gerçek PostgreSQL 16, `DB_POOL=null`) · Onay: K2 (Hatice)
-- [x] ★ Mutabakat 0 tutarsızlık. Kanıt: `docker compose exec backend python -m app.reconcile` çıktısı: `8 hesap denetlendi · 0 tutarsızlık`; ayrıca `test_reconcile.py::test_mixed_scenario_leaves_zero_inconsistencies` ve `test_reconcile_costs.py` (#56, #102) yerelde PostgreSQL 16 ile yeşil · Onay: K2 (Hatice)
+      `for i in 1 2 3 4 5 6 7 8 9 10; do pytest -q tests/test_concurrency.py || exit 1; done` → **10/10 tekrar yeşil** (her tekrarda `10 passed`, toplam 100/100; gerçek PostgreSQL 16, `DB_POOL=null`) · Onay: K2 (Hatice)
+- [x] ★ Mutabakat 0 tutarsızlık. Kanıt: mevcut geliştirme veritabanında `docker compose exec backend python -m app.reconcile` çıktısı: `8 hesap denetlendi · 0 tutarsızlık` (ayrıca temiz klon boş DB denemesinde `0 hesap denetlendi · 0 tutarsızlık`); `test_reconcile.py::test_mixed_scenario_leaves_zero_inconsistencies` ve `test_reconcile_costs.py` (#56, #102) yerelde PostgreSQL 16 ile yeşil · Onay: K2 (Hatice)
 - [x] Giriş sınırında 429. Kanıt: `test_rate_limit.py::test_login_is_limited_to_5_per_minute_per_email` (#53) — K2 yerel ortamında PostgreSQL 16 ile doğrulandı (`pytest -q`, yeşil) · Onay: K2 (Hatice)
 
 ## K3 maddeleri (kontrol eden: K1)
@@ -19,7 +19,7 @@ Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazı
 - [x] Grafikler dolu geliyor. Kanıt: #66 mumlar (`backend/tests/test_candles.py::test_sync_candles_loads_300_candles_and_tolerates_partial_error`, `test_kline_stream_updates_store_from_local_fake_binance`, `test_get_market_candles_api_success_limit_and_errors`), #77 portföy geçmişi (`backend/tests/test_portfolio_history.py::test_snapshot_records_equity_for_cash_and_open_positions`, `test_portfolio_history_filters_by_range_and_sorts_mixed_inserts`, `test_portfolio_history_downsamples_7d_and_30d_with_date_bin`), replay/random mumları PR #114 (#72) `main`'de (`backend/app/main.py` lifespan bağlantısı + `backend/tests/test_candles_followup.py::test_replay_mode_populates_candles_endpoint`, `test_random_mode_populates_candles_endpoint`, `test_lifespan_wires_quote_store_to_candle_store_for_replay_and_random`), arayüz `frontend/src/pages/Portfolio.tsx` · Onay: K1 (Kayahan) — `test_candles.py`, `test_candles_followup.py`, `test_portfolio_history.py` ve `Portfolio.tsx` ile mum ve portföy grafikleri doğrulandı
 
 ## K2 maddeleri (kontrol eden: K3)
-- [ ] 4 Playwright akışı yerelde yeşil. Kanıt: #61 çıktısı ____ (CI'a ekleme: #74) · Onay: K3 ____
+- [x] 4 Playwright akışı yerelde yeşil. Kanıt: #61 + CI entegrasyonu #137 (`#74`); `frontend/e2e/flows.e2e.ts` 14 mock E2E akışı (Akış 1–5 ve 7–15 dahil) CI'da yeşil: https://github.com/Kkocaoglan/EngineeringDesignProject/actions/runs/49550714166 (`14 passed, 1 skipped`, `25.3s`), Vitest `47 passed` · Onay: K3 (Mehmet Arda Kırat) — Playwright E2E CI koşusu (`14 passed`) ve `flows.e2e.ts` incelemesiyle doğrulandı
 
 ## K1 notu
 - Kesinti (3.12, PR #109) ve yedek/geri yükleme (3.13, PR #110) maddeleri `docs/kabul/3.12-replay-ve-kesinti-testi.md`, `docs/kabul/3.13-yedek-geri-yukleme.md`, `ops/backup.sh`, `ops/restore.sh`, `test_outage_recovery.py` ve `test_ready.py` kanıtlarıyla onaylandı.
