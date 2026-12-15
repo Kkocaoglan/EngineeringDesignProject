@@ -1,0 +1,14 @@
+# Kök bağlamlı imajlar (frontend/Dockerfile.prod) için: gereksiz ve gizli dosyalar imaja gitmesin
+.git
+.env
+.env.*
+!.env.example
+**/node_modules
+**/.venv
+**/__pycache__
+backups
+frontend/dist
+frontend/test-results
+frontend/playwright-report
+*.docx
+*.pdf
