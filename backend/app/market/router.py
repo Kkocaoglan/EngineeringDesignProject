@@ -7,8 +7,11 @@ GET /markets/{symbol}/candles?limit=300 → sembolün 1 dakikalık mum geçmişi
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
+from app.db import get_session
 from app.errors import AppError
 from app.market.candles import (
     DEFAULT_CANDLE_LIMIT,
@@ -20,6 +23,7 @@ from app.market.clock import Clock, SystemClock, iso_utc
 from app.market.guard import QuoteGuard
 from app.market.provider import QuoteStore, get_quote_store
 from app.market.schemas import CandleItem, MarketItem
+from app.models import Asset
 from app.money import fmt
 
 router = APIRouter(tags=["market"])
@@ -33,6 +37,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 StoreDep = Annotated[QuoteStore, Depends(get_quote_store)]
 CandleStoreDep = Annotated[CandleStore, Depends(get_candle_store)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
 @router.get("/markets", response_model=list[MarketItem])
@@ -40,16 +45,28 @@ async def get_markets(
     settings: SettingsDep,
     store: StoreDep,
     clock: ClockDep,
+    session: SessionDep,
 ) -> list[MarketItem]:
-    """Tüm sembollerin son fiyat ve durumunu döner."""
+    """Tüm sembollerin son fiyat, işlem durumu, borsa kuralları ve komisyon oranını döner."""
     guard = QuoteGuard(
         store=store,
         clock=clock,
         stale_seconds=settings.quote_stale_seconds,
         symbols=settings.symbol_list,
     )
+    asset_rows = (
+        await session.execute(select(Asset).where(Asset.symbol.in_(settings.symbol_list)))
+    ).scalars().all()
+    assets_by_symbol = {asset.symbol: asset for asset in asset_rows}
+    fee_rate_str = fmt(settings.fee_rate)
+
     items: list[MarketItem] = []
     for symbol in settings.symbol_list:
+        asset = assets_by_symbol.get(symbol)
+        step_size = fmt(asset.step_size) if asset is not None else None
+        min_qty = fmt(asset.min_qty) if asset is not None else None
+        min_notional = fmt(asset.min_notional) if asset is not None else None
+
         quote = store.get(symbol)
         if quote is None:
             items.append(
@@ -60,6 +77,10 @@ async def get_markets(
                     spread=None,
                     received_at=None,
                     tradeable=False,
+                    step_size=step_size,
+                    min_qty=min_qty,
+                    min_notional=min_notional,
+                    fee_rate=fee_rate_str,
                 )
             )
             continue
@@ -73,6 +94,10 @@ async def get_markets(
                 spread=fmt(spread),
                 received_at=iso_utc(quote.received_at),
                 tradeable=guard.is_tradeable(symbol),
+                step_size=step_size,
+                min_qty=min_qty,
+                min_notional=min_notional,
+                fee_rate=fee_rate_str,
             )
         )
     return items

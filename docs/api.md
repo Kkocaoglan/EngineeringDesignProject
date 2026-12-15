@@ -44,8 +44,10 @@ GET /account/transfers → 200 [{"entry_id","kind","amount","created_at"}]   (en
 
 ## Piyasa (K3)
 GET /markets
-→ [{"symbol":"BTCUSDT","bid":"100000.00","ask":"100010.00","spread":"10.00",
-    "received_at":"...","tradeable":true}]
+→ [{"symbol":"BTCUSDT","bid":"100000.00000000","ask":"100010.00000000","spread":"10.00000000",
+    "received_at":"...","tradeable":true,"step_size":"0.00001000","min_qty":"0.00001000",
+    "min_notional":"5.00000000","fee_rate":"0.00100000"}]
+    step_size, min_qty, min_notional assets tablosundan (kayıt yoksa null), fee_rate FEE_RATE ayarından gelir.
 GET /markets/{symbol}/candles?limit=300   (1m mumlar, open_time artan sırada; limit 1–500)
 → 200 [{"open_time":"...","open":"...","high":"...","low":"...","close":"..."}]
 → 404 SYMBOL_NOT_FOUND · 422 geçersiz limit
@@ -152,3 +154,4 @@ event: order_updated     data: {emir}    (FILLED, REJECTED, CANCELLED olunca; ya
 | 14 Ara | #77 | `GET /portfolio/history` range değerleri ve hata kodları |
 | 15 Ara | #122 | Cüzdan (yatırma/çekme), `available_cash`, limit/stop emir, fiyat alarmı, yeni SSE olayları, `net_deposits` |
 | 15 Ara | #136 | `DELETE /alerts/{id}`: aktif olmayan alarm için 409 ALERT_NOT_ACTIVE |
+| 16 Ara | #71 | `GET /markets`: `step_size`, `min_qty`, `min_notional` (assets tablosundan, yoksa `null`) ve `fee_rate` alanları eklendi |
