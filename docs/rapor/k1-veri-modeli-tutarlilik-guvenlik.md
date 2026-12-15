@@ -34,7 +34,7 @@ Kanıt: `test_db_trading_tables.py::test_trades_cannot_be_updated`, `test_trades
 Bir adım hata verirse hiçbir tabloya satır yazılmaz.
 Kanıt: `test_order_service.py::test_crash_before_commit_writes_nothing`, `test_insufficient_funds`, `test_stale_quote`, `test_price_moved_more_than_tolerance`, `test_same_key_in_parallel_gives_one_trade`.
 
-**Eşzamanlılık:** 1.000 USDT'lik hesapta aynı anda 50 alım isteği gönderilir. Tam 3'ü başarılı olur ve bakiye eksiye düşmez. Test gerçek veritabanı bağlantılarıyla çalışır.
+**Eşzamanlılık:** Bakiyesi yalnızca 3 alıma yeten bir hesaba aynı anda 50 alım isteği gönderilir. Tam 3'ü başarılı olur ve bakiye eksiye düşmez. Test gerçek veritabanı bağlantılarıyla çalışır.
 Kanıt: `test_concurrency.py::test_50_parallel_buys_exactly_3_succeed`.
 
 **Mutabakat:** `python -m app.reconcile` şunları denetler: nakit = defter toplamı, pozisyon = işlemlerin toplamı, eksik pozisyon satırı, maliyet tutarlılığı, sıfır miktarda sıfırdan farklı maliyet, işlem başına tek nakit kaydı, işlemsiz nakit kaydı. Her PR'da testle çalışır.
