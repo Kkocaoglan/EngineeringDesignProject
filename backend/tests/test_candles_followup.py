@@ -400,16 +400,21 @@ async def test_startup_offline_triggers_backfill_on_first_successful_connect():
 
 @pytest.mark.asyncio
 async def test_minute_boundary_race_stale_ws_frame_does_not_overwrite_rest_backfill():
-    """Backfill sürerken kuyrukta kalan daha eski bir dakikanın WS karesi, REST'ten gelen
-    kapanmış mumu ezemez; güncel/yeni dakikaların WS kareleri ise normal günceller."""
+    """REST backfill tamamlandıktan sonra kuyruktan gelen daha eski bir dakikanın WS karesi,
+    REST'in kapanmış mumunu ezemez; güncel dakikanın WS karesi ise normal günceller."""
+    rest_calls = 0
+    send_ws = asyncio.Event()
     done = asyncio.Event()
 
     def rest_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal rest_calls
+        rest_calls += 1
         return httpx.Response(200, json=[_rest_row(0, "100050"), _rest_row(1, "100100")])
 
     async def fake_binance(connection):
         with suppress(ConnectionClosed):
-            # Kuyruğa düşen eski 0. dakika karesi (99999) + yeni 1. dakika karesi (100150)
+            # REST bitip watermark yazıldıktan sonra eski (0. dk) ve güncel (1. dk) kareleri gönder
+            await send_ws.wait()
             await connection.send(_ws_kline(0, "99999"))
             await connection.send(_ws_kline(1, "100150"))
             await done.wait()
@@ -429,6 +434,14 @@ async def test_minute_boundary_race_stale_ws_frame_does_not_overwrite_rest_backf
         )
         task = asyncio.create_task(stream.run())
         try:
+            # Önce REST backfill'in bitmesini bekle (deterministik sıra)
+            for _ in range(100):
+                if rest_calls == 1 and len(store.get_candles("BTCUSDT", limit=10)) == 2:
+                    break
+                await asyncio.sleep(0.01)
+            assert rest_calls == 1
+
+            send_ws.set()
             for _ in range(100):
                 candles = store.get_candles("BTCUSDT", limit=10)
                 if len(candles) == 2 and candles[1].close == Decimal("100150"):
@@ -438,6 +451,136 @@ async def test_minute_boundary_race_stale_ws_frame_does_not_overwrite_rest_backf
             assert candles[0].close == Decimal("100050")  # Eski WS karesi (99999) ezemedi
             assert candles[1].close == Decimal("100150")  # Güncel dakika normal güncellendi
         finally:
+            send_ws.set()
+            done.set()
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+
+@pytest.mark.asyncio
+async def test_slow_rest_backfill_preserves_newer_live_ws_candle_for_open_minute():
+    """REST backfill sürerken WS'ten gelen açık dakikanın güncel değeri, REST bitince
+    daha eski anlık görüntüyle ezilmez (preserve_live); kapanmış önceki dakika ise doldurulur."""
+    release_rest = asyncio.Event()
+    done = asyncio.Event()
+    rest_calls = 0
+
+    async def slow_rest(_request: httpx.Request) -> httpx.Response:
+        nonlocal rest_calls
+        rest_calls += 1
+        await release_rest.wait()
+        # REST kapanmış 0. dk (100050) + açık 1. dk'nın eski anlık görüntüsü (100100) döner
+        return httpx.Response(200, json=[_rest_row(0, "100050"), _rest_row(1, "100100")])
+
+    async def fake_binance(connection):
+        with suppress(ConnectionClosed):
+            # REST henüz beklerken 1. dk için daha güncel canlı WS karesi (100199) gelir
+            await connection.send(_ws_kline(1, "100199"))
+            await done.wait()
+
+    store = CandleStore()
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(slow_rest)) as http_client,
+        serve(fake_binance, "127.0.0.1", 0) as server,
+    ):
+        port = server.sockets[0].getsockname()[1]
+        stream = BinanceKlineStream(
+            symbols=["BTCUSDT"],
+            ws_url=f"ws://127.0.0.1:{port}",
+            store=store,
+            http_client=http_client,
+            backfill_if_empty=True,
+        )
+        task = asyncio.create_task(stream.run())
+        try:
+            # Önce canlı WS karesinin (100199) store'a yazıldığını ve REST'in beklemede olduğunu gör
+            for _ in range(100):
+                live = store.get_candles("BTCUSDT", limit=10)
+                if len(live) == 1 and live[0].close == Decimal("100199") and rest_calls == 1:
+                    break
+                await asyncio.sleep(0.01)
+            assert rest_calls == 1
+            assert store.get_candles("BTCUSDT", limit=10)[0].close == Decimal("100199")
+
+            # Şimdi REST cevabını serbest bırak
+            release_rest.set()
+            for _ in range(100):
+                if len(store.get_candles("BTCUSDT", limit=10)) == 2:
+                    break
+                await asyncio.sleep(0.01)
+
+            candles = store.get_candles("BTCUSDT", limit=10)
+            assert len(candles) == 2
+            assert candles[0].close == Decimal("100050")  # Kapanmış 0. dk REST'ten doldu
+            assert candles[1].close == Decimal("100199")  # Açık 1. dk canlı WS değeri korundu
+        finally:
+            release_rest.set()
+            done.set()
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+
+@pytest.mark.asyncio
+async def test_fast_symbol_watermark_is_applied_before_slow_symbol_finishes():
+    """BTCUSDT REST'ten hemen dönüp ETHUSDT beklerken, BTC watermark'ı anında yazılır ve
+    eski BTC WS karesi ETH'yi beklemeden engellenir."""
+    release_eth = asyncio.Event()
+    send_btc_ws = asyncio.Event()
+    done = asyncio.Event()
+
+    async def rest_handler(request: httpx.Request) -> httpx.Response:
+        sym = request.url.params.get("symbol")
+        if sym == "ETHUSDT":
+            await release_eth.wait()
+            return httpx.Response(200, json=[_rest_row(0, "3000"), _rest_row(1, "3010")])
+        return httpx.Response(200, json=[_rest_row(0, "100050"), _rest_row(1, "100100")])
+
+    async def fake_binance(connection):
+        with suppress(ConnectionClosed):
+            await send_btc_ws.wait()
+            # ETH hâlâ beklemedeyken BTC için eski 0. dk (99999) + güncel 1. dk (100150) gelir
+            await connection.send(_ws_kline(0, "99999", symbol="BTCUSDT"))
+            await connection.send(_ws_kline(1, "100150", symbol="BTCUSDT"))
+            await done.wait()
+
+    store = CandleStore()
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(rest_handler)) as http_client,
+        serve(fake_binance, "127.0.0.1", 0) as server,
+    ):
+        port = server.sockets[0].getsockname()[1]
+        stream = BinanceKlineStream(
+            symbols=["BTCUSDT", "ETHUSDT"],
+            ws_url=f"ws://127.0.0.1:{port}",
+            store=store,
+            http_client=http_client,
+            backfill_if_empty=True,
+        )
+        task = asyncio.create_task(stream.run())
+        try:
+            # BTC REST'ten hemen gelsin, ETH hâlâ boş/beklemede olsun
+            for _ in range(100):
+                if len(store.get_candles("BTCUSDT", limit=10)) == 2:
+                    break
+                await asyncio.sleep(0.01)
+            assert store.get_candles("ETHUSDT", limit=10) == []
+
+            send_btc_ws.set()
+            for _ in range(100):
+                btc = store.get_candles("BTCUSDT", limit=10)
+                if len(btc) == 2 and btc[1].close == Decimal("100150"):
+                    break
+                await asyncio.sleep(0.01)
+
+            btc = store.get_candles("BTCUSDT", limit=10)
+            assert btc[0].close == Decimal("100050")  # ETH bitmeden bile BTC watermark korudu
+            assert btc[1].close == Decimal("100150")
+            assert store.get_candles("ETHUSDT", limit=10) == []
+        finally:
+            release_eth.set()
+            send_btc_ws.set()
             done.set()
             task.cancel()
             with suppress(asyncio.CancelledError):

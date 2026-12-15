@@ -287,11 +287,14 @@ async def sync_candles_with_watermarks(
     store: CandleStore | None = None,
     client: httpx.AsyncClient | None = None,
     preserve_live_by_symbol: dict[str, set[datetime]] | None = None,
+    watermarks_out: dict[str, datetime] | None = None,
 ) -> dict[str, datetime]:
     """Semboller için mum geçmişini REST'ten çekip birleştirir.
 
     Yalnızca REST'ten başarıyla güncellenen sembollerin en yeni `open_time` değerini
     (watermark) sözlük olarak döner; başarısız semboller için watermark üretilmez.
+    `watermarks_out` verilirse her sembolün watermark'ı `merge_candles()` biter bitmez
+    diğer sembolleri beklemeden hemen yazılır.
     """
     settings = get_settings()
     target_symbols = [s.upper() for s in (symbols if symbols is not None else settings.symbol_list)]
@@ -308,6 +311,8 @@ async def sync_candles_with_watermarks(
             return sym, None
         preserve_live = preserve_live_by_symbol.get(sym) if preserve_live_by_symbol else None
         latest_open = target_store.merge_candles(sym, candles, preserve_live=preserve_live)
+        if latest_open is not None and watermarks_out is not None:
+            watermarks_out[sym] = latest_open
         return sym, latest_open
 
     if client is None:
@@ -392,15 +397,15 @@ class BinanceKlineStream:
         yazılır; böylece başarısız sembollerde eski mumdan sahte watermark üretilmez.
         """
         try:
-            updated = await sync_candles_with_watermarks(
+            await sync_candles_with_watermarks(
                 symbols=self._symbols,
                 limit=DEFAULT_CANDLE_LIMIT,
                 interval=self._interval,
                 store=self._store,
                 client=self._http_client,
                 preserve_live_by_symbol=live_open_times,
+                watermarks_out=watermarks,
             )
-            watermarks.update(updated)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
