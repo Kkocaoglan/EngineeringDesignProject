@@ -1,4 +1,8 @@
-# API Sözleşmesi (TASLAK — G2 toplantısında dondurulur, sonra değişiklik 3 kişinin onayıyla)
+# API Sözleşmesi (DONDURULDU — Kapı 0, #2)
+
+Sözleşme G2 toplantısında (6 Ekim 2026) üç kişi tarafından kabul edildi. Bundan sonra her
+değişiklik ayrı PR'da yapılır, bu dosya ile `docs/openapi.json` birlikte güncellenir ve PR üç
+kişinin onayıyla birleşir. Yapılan değişiklikler dosyanın sonundaki "Değişiklik kaydı"nda.
 
 Kurallar:
 - Tüm para ve miktar alanları STRING'dir: "1001.10010000"
@@ -8,6 +12,9 @@ Kurallar:
 - Durum değiştiren isteklerde (POST/PUT/PATCH/DELETE) Origin başlığı uygulamanın kendi adresi
   değilse → 403 BAD_ORIGIN (CSRF koruması)
 - İstek sınırı aşılırsa → 429 TOO_MANY_REQUESTS + "Retry-After: <saniye>" başlığı
+- Doğrulama hatasında (eksik/geçersiz alan) → 422 VALIDATION_ERROR (alan adlarını ve nedeni
+  döner; gönderilen girdi değerlerini asla yansıtmaz)
+- İstek gövdesi sınırı (varsayılan 64 KiB, `MAX_BODY_BYTES`) aşılırsa → 413 PAYLOAD_TOO_LARGE
 
 ## Sistem
 GET /health → 200 {"status":"ok"}
@@ -16,6 +23,7 @@ GET /ready  → 200 {"db":"ok","market":"HEALTHY","symbols_open":5} | 503
 ## Kimlik (K1)
 POST /auth/register {email, password}  → 201 {id, email}
                                         → 409 EMAIL_TAKEN · 422 doğrulama hatası (şifre en az 8 karakter)
+                                        → 429 TOO_MANY_REQUESTS (genel — tüm istemciler için toplam dakikada en fazla 20 kayıt, ayarlanabilir)
 POST /auth/login    {email, password}  → 200 {id, email} + httpOnly çerez "session"
                                         → 401 INVALID_CREDENTIALS
                                         → 429 TOO_MANY_REQUESTS (e-posta başına dakikada 5 deneme)
@@ -72,10 +80,28 @@ Fiyat kaynağı (K1 ↔ K3): backend/app/orders/quotes.py
 GET /portfolio
 → {"cash":"...","equity":"...","realized_pnl":"...","unrealized_pnl":"...","valued_at":"...",
    "positions":[{"symbol":"BTCUSDT","quantity":"...","avg_cost":"...","market_value":"...","unrealized_pnl":"..."}]}
-GET /portfolio/history?range=1d → [{"taken_at":"...","equity":"..."}]
+GET /portfolio/history?range=1d   (range: 1h|1d|7d|30d; taken_at artan sırada)
+→ 200 [{"taken_at":"...","equity":"..."}]
+→ 401 NOT_AUTHENTICATED · 422 geçersiz range
 
 ## Canlı yayın (K3)
 GET /stream (SSE)
 event: quote             data: [{symbol, bid, ask, received_at}, ...]   (saniyede 1)
 event: market_status     data: {state: "HEALTHY|DOWN", source: "live|replay|random", symbols_closed: [...]}   (açılışta + durum değişince tekrar gönderilir)
 event: portfolio_updated data: {GET /portfolio biçimi}   (saniyede 1 + işlem sonrası)
+
+## Değişiklik kaydı (dondurma sonrası)
+| Tarih | PR | Değişiklik |
+|---|---|---|
+| 13 Eki | #34 | `POST /orders`: Idempotency-Key kuralı, `quantity`/`expected_price` string; `GET /trades` cevabı |
+| 19 Eki | #53 | 403 BAD_ORIGIN ve 429 kuralları; `GET /trades/{trade_id}` |
+| 21 Eki | #54 | `market_status` açılışta ve durum değişince gönderiliyor |
+| 27 Eki | #62 | `market_status.source` alanı (live, replay) |
+| 11 Kas | #63 | `source` değerlerine `random` eklendi |
+| 14 Ara | #66 | `GET /markets/{symbol}/candles` ayrıntıları (limit 1–500, 404, 422) |
+| 14 Ara | #104 | `GET /trades` elemanlarına `source` |
+| 14 Ara | #99 | Sayı alanlarında 12 tam + 8 ondalık hane sınırı |
+| 14 Ara | #101 | `cursor` en fazla 200 karakter, 400 BAD_CURSOR |
+| 14 Ara | #76 | Kayıt ucunda genel 429 sınırı |
+| 14 Ara | #100 | 422 VALIDATION_ERROR biçimi, 413 PAYLOAD_TOO_LARGE |
+| 14 Ara | #77 | `GET /portfolio/history` range değerleri ve hata kodları |

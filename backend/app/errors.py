@@ -1,6 +1,7 @@
 """Tek tip hata biçimi: {"error": {"code": "...", "message": "..."}}"""
 
 from fastapi import Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 
@@ -18,4 +19,35 @@ async def app_error_handler(_: Request, exc: AppError) -> JSONResponse:
         status_code=exc.status_code,
         content={"error": {"code": exc.code, "message": exc.message}},
         headers=exc.headers,
+    )
+
+
+def _format_validation_errors(exc: RequestValidationError) -> str:
+    """Alan adlarını ve nedeni toplar; gönderilen girdi değerini (input/ctx) koymaz."""
+    errors = exc.errors()
+    parts: list[str] = []
+    for err in errors[:5]:
+        loc = ".".join(str(part) for part in err.get("loc", ()))
+        msg = err.get("msg")
+        if loc and msg:
+            parts.append(f"{loc} ({msg})")
+        elif loc:
+            parts.append(loc)
+        elif msg:
+            parts.append(str(msg))
+    if not parts:
+        return "Geçersiz istek."
+    suffix = " ..." if len(errors) > 5 else ""
+    return f"Geçersiz istek: {', '.join(parts)}{suffix}"
+
+
+async def validation_error_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": _format_validation_errors(exc),
+            }
+        },
     )

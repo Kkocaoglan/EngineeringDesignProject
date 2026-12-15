@@ -115,10 +115,9 @@ export function useLiveStream(onQuote?: (quotes: QuoteUpdate[]) => void) {
       try {
         const s: MarketStatusEvent = JSON.parse((e as MessageEvent).data);
         hasServerStatus = true;
-        setHasMarketStatus(true);
-        setStatus(
-          s.state === "HEALTHY" ? "Canlı bağlantı aktif" : "Canlı veri alınamıyor"
-        );
+        const isHealthy = s.state === "HEALTHY";
+        setHasMarketStatus(isHealthy);
+        setStatus(isHealthy ? "Canlı bağlantı aktif" : "Canlı veri alınamıyor");
         setSymbolsClosed(Array.isArray(s.symbols_closed) ? s.symbols_closed : []);
         if (typeof s.source === "string") {
           setMarketSource(s.source);
@@ -130,6 +129,7 @@ export function useLiveStream(onQuote?: (quotes: QuoteUpdate[]) => void) {
 
     es.onerror = () => {
       if (alive && (!hasServerStatus || es.readyState === EventSource.CLOSED)) {
+        setHasMarketStatus(false);
         setStatus("Bağlantı hatası");
       }
     };
