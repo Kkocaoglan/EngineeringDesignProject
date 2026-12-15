@@ -64,6 +64,7 @@ async def test_initial_portfolio_has_starting_cash_and_no_positions(client, asse
         "unrealized_pnl": "0.00000000",
         "valued_at": "2026-10-18T12:00:00.000Z",
         "positions": [],
+        "net_deposits": "10000.00000000",
     }
 
 
@@ -102,6 +103,7 @@ async def test_worked_example_over_http(client, assets, market):
                 "unrealized_pnl": "25.56960000",
             }
         ],
+        "net_deposits": "10000.00000000",
     }
 
 
