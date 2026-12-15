@@ -51,6 +51,11 @@ function createInitialState(): MockState {
 }
 
 async function setupMockApi(page: Page, state: MockState) {
+  // Mock'lu E2E testleri tamamen internetsiz çalışsın; harici Google Fonts beklemesi yapmasın
+  await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) =>
+    route.fulfill({ status: 200, contentType: "text/css", body: "" })
+  );
+
   await page.route("**/api/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());

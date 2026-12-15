@@ -77,3 +77,7 @@ jobs:
         run: npx vitest run
       - name: Derleme
         run: npm run build
+      - name: Playwright Chromium kurulumu
+        run: npx playwright install --with-deps chromium
+      - name: Uçtan uca testler (Playwright)
+        run: npx playwright test
