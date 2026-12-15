@@ -618,8 +618,216 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(headers.nth(1)).toHaveText("Alış (ask)");
     await expect(headers.nth(2)).toHaveText("Satış (bid)");
 
-    const btcRowCells = page.locator(".market-table tbody tr").first().locator("td");
+    const btcRowCells = page.locator(".market-table tbody tr", { hasText: "BTC/USDT" }).locator("td");
     await expect(btcRowCells.nth(1)).toHaveText("100010.00");
     await expect(btcRowCells.nth(2)).toHaveText("100000.00");
+  });
+
+  test("Akış 9 (#68): İlk /markets tradeable:false iken kilitli başlar, SSE taze fiyat verince açılır", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    await page.route("**/api/markets", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: null,
+            ask: null,
+            spread: null,
+            received_at: null,
+            tradeable: false,
+          },
+          {
+            symbol: "ETHUSDT",
+            bid: null,
+            ask: null,
+            spread: null,
+            received_at: null,
+            tradeable: false,
+          },
+        ]),
+      });
+    });
+
+    let allowHealthy = false;
+    await page.route("**/api/stream", async (route) => {
+      const sseBody = !allowHealthy
+        ? `event: market_status\ndata: ${JSON.stringify({ state: "DOWN", symbols_closed: ["BTCUSDT", "ETHUSDT"] })}\n\n`
+        : `event: market_status\ndata: ${JSON.stringify({ state: "HEALTHY", symbols_closed: [] })}\n\n` +
+          `event: quote\ndata: ${JSON.stringify([
+            {
+              symbol: "BTCUSDT",
+              bid: "100000.00000000",
+              ask: "100010.00000000",
+              received_at: "2026-10-23T12:00:05.000Z",
+            },
+          ])}\n\n`;
+
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        headers: { "Cache-Control": "no-cache" },
+        body: sseBody,
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+
+    // 1) Başlangıçta kilitli olduğunu doğrula
+    await page.locator(".order-form input").fill("0.01");
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
+
+    // 2) SSE sağlıklı duruma ve taze fiyata geçince sayfa yenilenmeden açılır
+    allowHealthy = true;
+    await expect(page.getByText("100010.00").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeEnabled({ timeout: 10000 });
+  });
+
+  test("Akış 10 (#68): İlk /markets 503 hatasından sonra tablo yeniden deneme / SSE ile dolar", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    let marketCalls = 0;
+    await page.route("**/api/markets", async (route) => {
+      marketCalls += 1;
+      if (marketCalls <= 2) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "SERVICE_UNAVAILABLE", message: "Geçici hata" } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: "100000.00000000",
+            ask: "100010.00000000",
+            spread: "10.00000000",
+            received_at: "2026-10-23T12:00:00.000Z",
+            tradeable: true,
+          },
+          {
+            symbol: "ETHUSDT",
+            bid: "2500.00000000",
+            ask: "2501.00000000",
+            spread: "1.00000000",
+            received_at: "2026-10-23T12:00:00.000Z",
+            tradeable: true,
+          },
+        ]),
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("cell", { name: /ETH\/USDT/ })).toBeVisible({ timeout: 10000 });
+    await expect.poll(() => marketCalls).toBeGreaterThanOrEqual(3);
+  });
+
+  test("Akış 11 (#68): DOWN ve boş symbols_closed durumunda kapalı coin kapalı görünür", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    await page.route("**/api/markets", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: "100000.00000000",
+            ask: "100010.00000000",
+            spread: "10.00000000",
+            received_at: "2026-10-23T12:00:00.000Z",
+            tradeable: false,
+          },
+        ]),
+      });
+    });
+
+    await page.route("**/api/stream", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        headers: { "Cache-Control": "no-cache" },
+        body: `event: market_status\ndata: ${JSON.stringify({ state: "DOWN", symbols_closed: [] })}\n\n`,
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    const btcRow = page.locator(".market-table tbody tr", { hasText: "BTC/USDT" });
+    await expect(btcRow).toBeVisible();
+    await expect(btcRow).toContainText("işleme kapalı");
+    await page.locator(".order-form input").fill("0.01");
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
+  });
+
+  test("Akış 12 (#68): Eşit zaman damgasında backend tradeable:false değeri SSE kaydını ezer", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    const sameTs = "2026-10-23T12:00:05.000Z";
+    // SSE önce quote göndersin (market_status yok), /markets biraz gecikmeli aynı timestamp + tradeable:false dönsün
+    await page.route("**/api/stream", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        headers: { "Cache-Control": "no-cache" },
+        body:
+          `event: quote\ndata: ${JSON.stringify([
+            {
+              symbol: "BTCUSDT",
+              bid: "100000.00000000",
+              ask: "100010.00000000",
+              received_at: sameTs,
+            },
+          ])}\n\n`,
+      });
+    });
+
+    await page.route("**/api/markets", async (route) => {
+      await new Promise((r) => setTimeout(r, 300));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: "100000.00000000",
+            ask: "100010.00000000",
+            spread: "10.00000000",
+            received_at: sameTs,
+            tradeable: false,
+          },
+        ]),
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    const btcRow = page.locator(".market-table tbody tr", { hasText: "BTC/USDT" });
+    await expect(btcRow).toContainText(/işleme kapalı/i, { timeout: 10000 });
+    await page.locator(".order-form input").fill("0.01");
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
   });
 });
