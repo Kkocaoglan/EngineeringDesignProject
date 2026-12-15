@@ -6,7 +6,7 @@ Her hesap için beş değişmezi denetler:
   3. positions.cost_basis == Σ_BUY(notional+fee) − Σ_SELL(notional−fee) + Σ realized_pnl
   4. positions.quantity == 0 ise positions.cost_basis == 0
   5. Her işlem için trade_id ile bağlı tam bir nakit kaydı (kind = side, tutar uyumlu);
-     INITIAL kaydında trade_id NULL, BUY/SELL kaydında dolu olmalı.
+     INITIAL/DEPOSIT/WITHDRAW kaydında trade_id NULL, BUY/SELL kaydında dolu olmalı.
 Tutarsızlık varsa listeler ve 1 koduyla çıkar; yoksa "0 tutarsızlık" yazar ve 0 ile çıkar.
 
 Kullanım:  cd backend && python -m app.reconcile
@@ -136,11 +136,18 @@ _TRADE_CASH_ENTRY_SQL = text("""
         OR COALESCE(BOOL_OR(ce.kind <> t.side OR ce.account_id <> t.account_id), FALSE)
 """)
 
-# trade_id NULL olan tek geçerli nakit türü INITIAL'dır; işlemsiz BUY/SELL kayıtları yakalanır.
+# trade_id NULL olabilen türler INITIAL, DEPOSIT ve WITHDRAW'dır; işlemsiz BUY/SELL yakalanır.
 _ORPHAN_CASH_ENTRY_SQL = text("""
     SELECT id, account_id, kind, amount
     FROM cash_entries
-    WHERE trade_id IS NULL AND kind <> 'INITIAL'
+    WHERE trade_id IS NULL AND kind NOT IN ('INITIAL', 'DEPOSIT', 'WITHDRAW')
+""")
+
+# DEPOSIT ve WITHDRAW kayıtlarında trade_id kesinlikle NULL olmalı.
+_TRANSFER_TRADE_ID_SQL = text("""
+    SELECT id, account_id, kind, amount, trade_id
+    FROM cash_entries
+    WHERE kind IN ('DEPOSIT', 'WITHDRAW') AND trade_id IS NOT NULL
 """)
 
 
@@ -183,6 +190,17 @@ async def reconcile(conn: AsyncConnection) -> list[Inconsistency]:
             f"işlemsiz {r.kind} kaydı {r.id}",
         )
         for r in await conn.execute(_ORPHAN_CASH_ENTRY_SQL)
+    ]
+    issues += [
+        Inconsistency(
+            r.account_id,
+            "cash_entry",
+            None,
+            Decimal("0"),
+            r.amount,
+            f"işleme bağlı {r.kind} kaydı {r.id} (işlem {r.trade_id})",
+        )
+        for r in await conn.execute(_TRANSFER_TRADE_ID_SQL)
     ]
     return issues
 

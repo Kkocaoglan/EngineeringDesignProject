@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.account.service import available_cash
 from app.auth.deps import current_user
 from app.auth.schemas import Credentials, LoginRequest, MeOut, UserOut
 from app.auth.security import COOKIE_NAME, hash_password, make_session_token, verify_password
@@ -99,4 +100,10 @@ async def me(user: Annotated[User, Depends(current_user)], session: SessionDep) 
     account = (
         await session.execute(select(Account).where(Account.user_id == user.id))
     ).scalar_one()
-    return MeOut(id=str(user.id), email=user.email, cash=fmt(account.cash))
+    avail = await available_cash(session, account, get_settings().fee_rate)
+    return MeOut(
+        id=str(user.id),
+        email=user.email,
+        cash=fmt(account.cash),
+        available_cash=fmt(avail),
+    )
