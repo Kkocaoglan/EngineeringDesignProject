@@ -19,7 +19,7 @@ Sistem canlı piyasa fiyatlarını Binance'ın API anahtarı gerektirmeyen açı
 - **Zaman damgası kararı (`docs/spike-binance.md`):** Binance `bookTicker` mesajı zaman alanı içermediği için tazelik sunucunun mesajı aldığı UTC zamanı (`received_at`) ile ölçülür; tüm testlerde `Clock` protokolü üzerinden `FakeClock` kullanılır (`backend/app/market/clock.py`, PR #62).
 - **B Planı — İnternetsiz ve Demo Modları:**
   - `MARKET_SOURCE=replay`: Gerçek kayıtlardan oluşan `backend/tests/fixtures/quotes_sample.jsonl` dosyasını (`scripts/record_quotes.py`, PR #39) gerçek zamanlı hızda oynatır (`ReplayProvider`, PR #62, #109).
-  - `MARKET_SOURCE=random`: Deterministik tohumlu rastgele yürüyüş (`RandomWalkProvider`, PR #63).
+  - `MARKET_SOURCE=random`: Rastgele yürüyüş sağlayıcısı — canlı/demo modda tohumsuz, testlerde sabit tohumla (`seed`) deterministik çalışır (`RandomWalkProvider`, PR #63).
   - **Otomatik failover yok (`docs/adr/0004-failover-yok.md`, PR #111):** Canlı modda bağlantı koptuğunda sistem asla sessizce `replay`/`random` moduna düşmez veya fiyat uydurmaz; emirler `409 QUOTE_STALE` ile kapatılır. Kaynak değişikliği yalnızca `.env` üzerinden elle yapılır ve SSE `market_status.source` alanında açıkça yayınlanır.
 
 ---
@@ -52,7 +52,7 @@ Sistem canlı piyasa fiyatlarını Binance'ın API anahtarı gerektirmeyen açı
   - `build_portfolio` nakit, gerçekleşmiş K/Z toplamı ve açık pozisyonları **tek bir CTE SQL sorgusunda** okur (`PR #113`, `test_portfolio_consistent_read.py`); böylece eşzamanlı bir işlem sırasında `cash` ile `positions` arasında tutarsız okuma oluşmaz.
 - **Portföy geçmişi (`backend/app/portfolio/snapshots.py`, PR #77):**
   - Arka plan görevi dakikada bir `portfolio_snapshots` tablosuna kayıt alır; fiyatı bayat veya eksik olan dakikalarda değer uydurmaz, o dakikayı atlar.
-  - `GET /portfolio/history?range=1h|1d|7d|30d`: uzun aralıklarda (`7d` saatlik, `30d` günlük) `ROW_NUMBER()` ile kova başına en güncel örneği döner.
+  - `GET /portfolio/history?range=1h|1d|7d|30d`: uzun aralıklarda (`7d` için **10 dakikalık**, `30d` için **1 saatlik** kovalar) PostgreSQL `date_bin` + `ROW_NUMBER()` ile kova başına en güncel örneği döner.
 - **10 Senaryolu Para Doğruluk Testi (Kapı 4 ★, PR #112):** `backend/tests/fixtures/scenarios.csv` ve `backend/tests/test_money_scenarios.py` ile ağırlıklı ortalama maliyet, kısmi/tam satış, `stepSize` yuvarlaması, küçük miktar hassasiyeti ve `reconcile` sıfır tutarsızlık doğrulaması her CI koşusunda çalışır.
 
 ---
