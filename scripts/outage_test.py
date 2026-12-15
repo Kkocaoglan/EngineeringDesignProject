@@ -229,8 +229,9 @@ def main() -> int:
         )
         pre_status = _read_first_sse_status()
         _require(
-            pre_status.get("state") == "HEALTHY",
-            f"Kesinti öncesi market_status HEALTHY değil: {pre_status}",
+            pre_status.get("state") == "HEALTHY" and pre_status.get("source") == "live",
+            f"Kesinti öncesi market_status HEALTHY/live değil (.env MARKET_SOURCE=live olmalı): "
+            f"{pre_status}",
         )
         print(f"1) Kesinti öncesi: emir={res_before['order_status']}, market_status={pre_status}")
 

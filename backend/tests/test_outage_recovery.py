@@ -173,18 +173,29 @@ async def test_replay_mode_end_to_end_order_and_replay_status(client, assets):
     try:
         # load_snapshot() çağrılmadan run() kendi başına store'u doldurmalı
         for _ in range(100):
-            if provider.is_connected and guard.is_tradeable("BTCUSDT"):
+            if (
+                provider.is_connected
+                and guard.is_tradeable("BTCUSDT")
+                and guard.is_tradeable("ETHUSDT")
+            ):
                 break
             await asyncio.sleep(0.01)
         assert provider.is_connected is True
         assert guard.is_tradeable("BTCUSDT") is True
+        assert guard.is_tradeable("ETHUSDT") is True
 
-        # Saati bayatlama eşiğinin ötesine ileri al; run() yeni fiyatla tazelemeli
+        # Saati bayatlama eşiğinin ötesine ileri al; run() iki sembolü de tazelemeli
         clock.advance(10)
         refreshed = False
         for _ in range(100):
             btc = store.get("BTCUSDT")
-            if btc is not None and btc.received_at >= clock.now():
+            eth = store.get("ETHUSDT")
+            if (
+                btc is not None
+                and eth is not None
+                and btc.received_at >= clock.now()
+                and eth.received_at >= clock.now()
+            ):
                 refreshed = True
                 break
             await asyncio.sleep(0.01)
@@ -389,6 +400,7 @@ async def test_outage_closes_orders_and_reconnect_reopens_them(client, assets):
             r_after = await _place_buy(client, "0.01")
             assert r_after.status_code == 201
         finally:
+            drop_event.set()
             runner.cancel()
             with suppress(asyncio.CancelledError):
                 await runner
