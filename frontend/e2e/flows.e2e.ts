@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import Decimal from "decimal.js";
 
 type TradeItem = {
   id: string;
@@ -20,16 +21,57 @@ type PositionItem = {
   unrealized_pnl: string;
 };
 
+type TransferMock = {
+  entry_id: string;
+  kind: "DEPOSIT" | "WITHDRAW";
+  amount: string;
+  created_at: string;
+};
+
+type OpenOrderMock = {
+  order_id: string;
+  status: "OPEN" | "FILLED" | "CANCELLED" | "REJECTED";
+  type: "MARKET" | "LIMIT" | "STOP";
+  side: "BUY" | "SELL";
+  symbol: string;
+  quantity: string;
+  limit_price: string | null;
+  stop_price: string | null;
+  reject_reason: string | null;
+  trade_id: string | null;
+  created_at: string;
+};
+
+type AlertMock = {
+  id: string;
+  symbol: string;
+  direction: "ABOVE" | "BELOW";
+  price: string;
+  status: "ACTIVE" | "TRIGGERED" | "CANCELLED";
+  created_at: string;
+  triggered_at: string | null;
+  triggered_price: string | null;
+};
+
 type MockState = {
   loggedIn: boolean;
   email: string;
   cash: string;
+  availableCash: string;
+  netDeposits: string;
   tradeable: boolean;
   marketHealthy: boolean;
   positions: PositionItem[];
   trades: TradeItem[];
+  transfers: TransferMock[];
+  openOrders: OpenOrderMock[];
+  alerts: AlertMock[];
+  sseAlertTriggered: AlertMock | null;
+  sseOrderUpdated: OpenOrderMock | null;
   idempotencyRecords: Map<string, Record<string, unknown>>;
   orderKeysSeen: string[];
+  transferKeysSeen: string[];
+  failFirstDepositWith502: boolean;
   failFirstOrderWith502: boolean;
   forceInsufficientFunds422: boolean;
 };
@@ -39,18 +81,32 @@ function createInitialState(): MockState {
     loggedIn: false,
     email: "test@example.com",
     cash: "10000.00000000",
+    availableCash: "10000.00000000",
+    netDeposits: "10000.00000000",
     tradeable: true,
     marketHealthy: true,
     positions: [],
     trades: [],
+    transfers: [],
+    openOrders: [],
+    alerts: [],
+    sseAlertTriggered: null,
+    sseOrderUpdated: null,
     idempotencyRecords: new Map(),
     orderKeysSeen: [],
+    transferKeysSeen: [],
+    failFirstDepositWith502: false,
     failFirstOrderWith502: false,
     forceInsufficientFunds422: false,
   };
 }
 
 async function setupMockApi(page: Page, state: MockState) {
+  // Mock'lu E2E testleri tamamen internetsiz çalışsın; harici Google Fonts beklemesi yapmasın
+  await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) =>
+    route.fulfill({ status: 200, contentType: "text/css", body: "" })
+  );
+
   await page.route("**/api/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -114,7 +170,163 @@ async function setupMockApi(page: Page, state: MockState) {
           id: "u-1",
           email: state.email,
           cash: state.cash,
+          available_cash: state.availableCash,
         }),
+      });
+      return;
+    }
+
+    if (path === "/account/deposit" && method === "POST") {
+      const idemKey = req.headers()["idempotency-key"] ?? "";
+      state.transferKeysSeen.push(idemKey);
+      if (state.failFirstDepositWith502 && state.transferKeysSeen.length === 1) {
+        await route.fulfill({
+          status: 502,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "BAD_GATEWAY", message: "Geçici ağ hatası" } }),
+        });
+        return;
+      }
+      const payload = JSON.parse(req.postData() ?? "{}") as { amount: string };
+      const next = new Decimal(state.cash).plus(payload.amount).toFixed(8);
+      state.cash = next;
+      state.availableCash = next;
+      state.netDeposits = new Decimal(state.netDeposits).plus(payload.amount).toFixed(8);
+      const entry: TransferMock = {
+        entry_id: `tr-${state.transfers.length + 1}`,
+        kind: "DEPOSIT",
+        amount: payload.amount,
+        created_at: "2026-12-15T12:00:00.000Z",
+      };
+      state.transfers.unshift(entry);
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({ ...entry, cash_after: state.cash }),
+      });
+      return;
+    }
+
+    if (path === "/account/withdraw" && method === "POST") {
+      const payload = JSON.parse(req.postData() ?? "{}") as { amount: string };
+      if (new Decimal(payload.amount).gt(state.availableCash)) {
+        await route.fulfill({
+          status: 422,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: { code: "INSUFFICIENT_FUNDS", message: "Yetersiz kullanılabilir bakiye." },
+          }),
+        });
+        return;
+      }
+      const next = new Decimal(state.cash).minus(payload.amount).toFixed(8);
+      state.cash = next;
+      state.availableCash = next;
+      state.netDeposits = new Decimal(state.netDeposits).minus(payload.amount).toFixed(8);
+      const entry: TransferMock = {
+        entry_id: `tr-${state.transfers.length + 1}`,
+        kind: "WITHDRAW",
+        amount: payload.amount,
+        created_at: "2026-12-15T12:01:00.000Z",
+      };
+      state.transfers.unshift(entry);
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({ ...entry, cash_after: state.cash }),
+      });
+      return;
+    }
+
+    if (path === "/account/transfers" && method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(state.transfers),
+      });
+      return;
+    }
+
+    if (path === "/alerts" && method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(state.alerts),
+      });
+      return;
+    }
+
+    if (path === "/alerts" && method === "POST") {
+      const payload = JSON.parse(req.postData() ?? "{}") as {
+        symbol: string;
+        direction: "ABOVE" | "BELOW";
+        price: string;
+      };
+      const alert: AlertMock = {
+        id: `al-${state.alerts.length + 1}`,
+        symbol: payload.symbol,
+        direction: payload.direction,
+        price: payload.price,
+        status: "ACTIVE",
+        created_at: "2026-12-15T12:00:00.000Z",
+        triggered_at: null,
+        triggered_price: null,
+      };
+      state.alerts.unshift(alert);
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify(alert),
+      });
+      return;
+    }
+
+    if (path.startsWith("/alerts/") && method === "DELETE") {
+      const id = path.replace("/alerts/", "");
+      const found = state.alerts.find((a) => a.id === id);
+      if (!found) {
+        await route.fulfill({
+          status: 404,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "ALERT_NOT_FOUND", message: "Alarm bulunamadı." } }),
+        });
+        return;
+      }
+      state.alerts = state.alerts.filter((a) => a.id !== id);
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ...found, status: "CANCELLED" }),
+      });
+      return;
+    }
+
+    if (path === "/orders" && method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(state.openOrders),
+      });
+      return;
+    }
+
+    if (path.startsWith("/orders/") && method === "DELETE") {
+      const id = path.replace("/orders/", "");
+      const found = state.openOrders.find((o) => o.order_id === id);
+      if (!found) {
+        await route.fulfill({
+          status: 404,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "ORDER_NOT_FOUND", message: "Emir bulunamadı." } }),
+        });
+        return;
+      }
+      state.openOrders = state.openOrders.filter((o) => o.order_id !== id);
+      state.availableCash = state.cash;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ...found, status: "CANCELLED" }),
       });
       return;
     }
@@ -148,7 +360,7 @@ async function setupMockApi(page: Page, state: MockState) {
     if (path === "/stream" && method === "GET") {
       const marketState = state.marketHealthy ? "HEALTHY" : "DOWN";
       const closed = state.tradeable && state.marketHealthy ? [] : ["BTCUSDT", "ETHUSDT"];
-      const sseBody =
+      let sseBody =
         `event: market_status\ndata: ${JSON.stringify({ state: marketState, symbols_closed: closed })}\n\n` +
         `event: quote\ndata: ${JSON.stringify([
           {
@@ -158,6 +370,13 @@ async function setupMockApi(page: Page, state: MockState) {
             received_at: "2026-10-23T12:00:01.000Z",
           },
         ])}\n\n`;
+
+      if (state.sseAlertTriggered) {
+        sseBody += `event: alert_triggered\ndata: ${JSON.stringify(state.sseAlertTriggered)}\n\n`;
+      }
+      if (state.sseOrderUpdated) {
+        sseBody += `event: order_updated\ndata: ${JSON.stringify(state.sseOrderUpdated)}\n\n`;
+      }
 
       await route.fulfill({
         status: 200,
@@ -204,11 +423,44 @@ async function setupMockApi(page: Page, state: MockState) {
       const payload = JSON.parse(req.postData() ?? "{}") as {
         symbol: string;
         side: "BUY" | "SELL";
+        type?: "MARKET" | "LIMIT" | "STOP";
         quantity: string;
+        limit_price?: string;
+        stop_price?: string;
       };
+
+      if (payload.type === "LIMIT" || payload.type === "STOP") {
+        const openOrder: OpenOrderMock = {
+          order_id: `o-open-${state.openOrders.length + 1}`,
+          status: "OPEN",
+          type: payload.type,
+          side: payload.side,
+          symbol: payload.symbol,
+          quantity: payload.quantity,
+          limit_price: payload.limit_price ?? null,
+          stop_price: payload.stop_price ?? null,
+          reject_reason: null,
+          trade_id: null,
+          created_at: "2026-12-15T12:00:00.000Z",
+        };
+        state.openOrders.unshift(openOrder);
+        if (payload.type === "LIMIT" && payload.side === "BUY" && payload.limit_price) {
+          const reserve = new Decimal(payload.quantity).mul(payload.limit_price).mul("1.001");
+          const avail = new Decimal(state.cash).minus(reserve);
+          state.availableCash = avail.gt(0) ? avail.toFixed(8) : "0.00000000";
+        }
+        if (idemKey) state.idempotencyRecords.set(idemKey, openOrder);
+        await route.fulfill({
+          status: 201,
+          contentType: "application/json",
+          body: JSON.stringify(openOrder),
+        });
+        return;
+      }
 
       if (payload.side === "BUY") {
         state.cash = "8998.89990000";
+        state.availableCash = state.cash;
         state.positions = [
           {
             symbol: payload.symbol,
@@ -252,6 +504,7 @@ async function setupMockApi(page: Page, state: MockState) {
 
       // SELL
       state.cash = "9997.89990000";
+      state.availableCash = state.cash;
       state.positions = [];
       state.trades.unshift({
         id: `t-${state.trades.length + 1}`,
@@ -292,6 +545,7 @@ async function setupMockApi(page: Page, state: MockState) {
         body: JSON.stringify({
           cash: state.cash,
           equity: state.positions.length > 0 ? "9998.89990000" : state.cash,
+          net_deposits: state.netDeposits,
           realized_pnl: "0.00000000",
           unrealized_pnl: state.positions.length > 0 ? "-1.10010000" : "0.00000000",
           valued_at: "2026-10-23T12:01:05.000Z",
@@ -788,7 +1042,6 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await setupMockApi(page, state);
 
     const sameTs = "2026-10-23T12:00:05.000Z";
-    // SSE önce quote göndersin (market_status yok), /markets biraz gecikmeli aynı timestamp + tradeable:false dönsün
     await page.route("**/api/stream", async (route) => {
       await route.fulfill({
         status: 200,
@@ -829,5 +1082,149 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(btcRow).toContainText(/işleme kapalı/i, { timeout: 10000 });
     await page.locator(".order-form input").fill("0.01");
     await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
+  });
+
+  test("Akış 13 (#127): Fiyat alarmı kur -> SSE alert_triggered -> bildirim görünür ve iptal çalışır", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+
+    // 1) BTC satırındaki zil butonundan alarm kur
+    await page.getByRole("button", { name: /BTC fiyat alarmı kur/i }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.locator("input").fill("100000");
+    await dialog.getByRole("button", { name: "Alarmı Kaydet" }).click();
+
+    // Alarmlarım tablosunda görünür
+    const alertsSection = page.getByTestId("alerts-section");
+    await expect(alertsSection).toContainText("BTC/USDT");
+    await expect(alertsSection).toContainText("100,000.00");
+
+    // 2) SSE alert_triggered olayı gelince köşede bildirim kutusu çıkar
+    state.sseAlertTriggered = {
+      id: "al-1",
+      symbol: "BTCUSDT",
+      direction: "ABOVE",
+      price: "100000.00000000",
+      status: "TRIGGERED",
+      created_at: "2026-12-15T12:00:00.000Z",
+      triggered_at: "2026-12-15T12:05:00.000Z",
+      triggered_price: "100012.00000000",
+    };
+    await expect(page.getByTestId("toast-notification")).toContainText("100,000.00", {
+      timeout: 10000,
+    });
+    await expect(page.getByTestId("toast-notification")).toContainText("100,012.00");
+
+    // 3) İkinci bir alarm kurup iptal butonunu doğrula
+    await page.getByRole("button", { name: /ETH fiyat alarmı kur/i }).click();
+    const ethDialog = page.getByRole("dialog");
+    await ethDialog.locator("input").fill("2400");
+    await ethDialog.getByRole("button", { name: "Alarmı Kaydet" }).click();
+    await expect(alertsSection).toContainText("ETH/USDT");
+    await alertsSection.getByRole("button", { name: "İptal" }).first().click();
+    await expect(alertsSection).not.toContainText("ETH/USDT");
+  });
+
+  test("Akış 14 (#127): Cüzdan para yatır (502 tekrar deneme dahil) -> bakiye güncellenir, fazla çekme hata verir", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    state.failFirstDepositWith502 = true;
+    await setupMockApi(page, state);
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("button", { name: "Cüzdan" })).toBeVisible();
+
+    // 1) Cüzdanı aç ve 500 USDT yatır (ilk deneme 502 alır, aynı Idempotency-Key ile tekrarlar)
+    await page.getByRole("button", { name: "Cüzdan" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Simülasyon — gerçek para değildir.");
+    await dialog.locator("input").fill("500");
+    await dialog.getByRole("button", { name: "Yatırmayı Onayla" }).click();
+    await expect(dialog).toContainText("500.00 USDT yatırıldı", { timeout: 10000 });
+    await expect(page.getByText("10500.00 USDT").first()).toBeVisible();
+    expect(state.transferKeysSeen.length).toBe(2);
+    expect(state.transferKeysSeen[0]).toBeTruthy();
+    expect(state.transferKeysSeen[0]).toBe(state.transferKeysSeen[1]);
+
+    // 2) Bakiyeden fazla çekmeye çalış -> Türkçe hata mesajı
+    await dialog.getByRole("button", { name: "Çek", exact: true }).click();
+    await dialog.locator("input").fill("99999");
+    await dialog.getByRole("button", { name: "Çekmeyi Onayla" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("yeterli bakiyeniz yok");
+    await dialog.getByRole("button", { name: "Kapat" }).click();
+
+    // 3) Geçmiş -> Para hareketleri sekmesinde tek yatırma kaydı görünür
+    await page.getByRole("link", { name: "Geçmiş", exact: true }).click();
+    await expect(page).toHaveURL(/\/history$/);
+    await page.getByRole("tab", { name: "Para hareketleri" }).click();
+    await expect(page.getByRole("cell", { name: "Yatırma" })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "500.00" })).toBeVisible();
+
+    // 4) Portföyde Yatırılan (net_deposits) görünür
+    await page.getByRole("link", { name: "Portföy", exact: true }).click();
+    await expect(page).toHaveURL(/\/portfolio$/);
+    await expect(page.getByText("Yatırılan (USDT)")).toBeVisible();
+    await expect(page.getByText("10,500.00").first()).toBeVisible();
+  });
+
+  test("Akış 15 (#127): Limit emir ver -> Açık emirlerde görünür -> İptal ve SSE order_updated bildirimi", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+
+    // Stop-zarar seçilince Al butonu kilitli olmalı
+    await page.getByRole("tab", { name: "Stop-zarar" }).click();
+    await expect(page.getByRole("button", { name: "Al", exact: true })).toBeDisabled();
+
+    // Limit sekmesine geçip 0.01 BTC @ 95000 alım emri ver
+    await page.getByRole("tab", { name: "Limit" }).click();
+    await page.getByRole("button", { name: "Al", exact: true }).click();
+    await page.locator("#order-target-price").fill("95000");
+    await page.locator("#order-quantity").fill("0.01");
+    await page.getByRole("button", { name: "Limit Emri Ver" }).click();
+
+    await expect(page.getByText(/Limit emri oluşturuldu/)).toBeVisible();
+
+    // Açık emirlerim tablosunda görünür
+    const openOrdersSection = page.getByTestId("open-orders-section");
+    await expect(openOrdersSection).toContainText("BTC/USDT");
+    await expect(openOrdersSection).toContainText("95,000.00");
+
+    // İptal butonuna basınca listeden kalkar
+    await openOrdersSection.getByRole("button", { name: "İptal" }).click();
+    await expect(openOrdersSection).toContainText("Açık emriniz yok.");
+
+    // Yeni limit emir verip SSE order_updated (FILLED) ile listeden kalkış ve bildirimi doğrula
+    await page.locator("#order-target-price").fill("94000");
+    await page.locator("#order-quantity").fill("0.01");
+    await page.getByRole("button", { name: "Limit Emri Ver" }).click();
+    await expect(openOrdersSection).toContainText("94,000.00");
+
+    const createdId = state.openOrders[0].order_id;
+    state.sseOrderUpdated = {
+      ...state.openOrders[0],
+      status: "FILLED",
+      trade_id: "t-limit-1",
+    };
+    state.openOrders = state.openOrders.filter((o) => o.order_id !== createdId);
+
+    await expect(page.getByTestId("toast-notification")).toContainText("Limit alım emriniz gerçekleşti", {
+      timeout: 10000,
+    });
+    await expect(openOrdersSection).toContainText("Açık emriniz yok.");
   });
 });
