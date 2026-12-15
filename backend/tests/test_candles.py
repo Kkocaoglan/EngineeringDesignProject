@@ -310,7 +310,7 @@ async def test_get_market_candles_api_success_limit_and_errors():
             assert resp_empty.json() == []
 
             # Desteklenmeyen sembol → 404 SYMBOL_NOT_FOUND
-            resp_404 = await client.get("/markets/DOGEUSDT/candles")
+            resp_404 = await client.get("/markets/PEPEUSDT/candles")
             assert resp_404.status_code == 404
             assert resp_404.json()["error"]["code"] == "SYMBOL_NOT_FOUND"
 

@@ -50,9 +50,22 @@ async def test_get_markets_returns_all_configured_symbols(mock_store, mock_clock
             resp = await client.get("/markets")
         assert resp.status_code == 200
         data = resp.json()
-        assert len(data) == 5
+        assert len(data) == 12
         symbols = [item["symbol"] for item in data]
-        assert symbols == ["BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"]
+        assert symbols == [
+            "BTCUSDT",
+            "ETHUSDT",
+            "BNBUSDT",
+            "XRPUSDT",
+            "SOLUSDT",
+            "DOGEUSDT",
+            "TRXUSDT",
+            "ADAUSDT",
+            "LINKUSDT",
+            "LTCUSDT",
+            "AVAXUSDT",
+            "NEARUSDT",
+        ]
 
         btc = next(item for item in data if item["symbol"] == "BTCUSDT")
         assert btc["bid"] == "100000.00000000"

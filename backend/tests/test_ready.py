@@ -14,7 +14,20 @@ from app.orders.quotes import Quote
 from tests.fake_clock import FakeClock
 
 NOW = datetime(2026, 10, 18, 12, 0, 0, tzinfo=UTC)
-SYMBOLS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"]
+SYMBOLS = [
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "SOLUSDT",
+    "DOGEUSDT",
+    "TRXUSDT",
+    "ADAUSDT",
+    "LINKUSDT",
+    "LTCUSDT",
+    "AVAXUSDT",
+    "NEARUSDT",
+]
 
 
 def _make_quote(symbol: str, received_at: datetime = NOW) -> Quote:
@@ -41,7 +54,7 @@ async def test_ready_returns_200_healthy_with_all_symbols_open():
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.get("/ready")
         assert resp.status_code == 200
-        assert resp.json() == {"db": "ok", "market": "HEALTHY", "symbols_open": 5}
+        assert resp.json() == {"db": "ok", "market": "HEALTHY", "symbols_open": 12}
     finally:
         app.dependency_overrides.pop(get_quote_store, None)
         app.dependency_overrides.pop(get_ready_clock, None)

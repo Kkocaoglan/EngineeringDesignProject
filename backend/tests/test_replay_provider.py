@@ -23,7 +23,20 @@ from app.stream.router import generate_stream_events
 
 NOW = datetime(2026, 10, 18, 12, 0, 0, tzinfo=UTC)
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "quotes_sample.jsonl"
-SYMBOLS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"]
+SYMBOLS = [
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "SOLUSDT",
+    "DOGEUSDT",
+    "TRXUSDT",
+    "ADAUSDT",
+    "LINKUSDT",
+    "LTCUSDT",
+    "AVAXUSDT",
+    "NEARUSDT",
+]
 
 
 def test_clock_interface_and_fake_clock():
@@ -71,7 +84,7 @@ def test_replay_provider_implements_market_data_provider_protocol():
 
 
 def test_replay_provider_load_snapshot_populates_all_configured_symbols():
-    """load_snapshot() çağrısı fixture dosyasını tarayarak 5 sembolü de store'a yazar."""
+    """load_snapshot() çağrısı fixture dosyasını tarayarak 12 sembolü de store'a yazar."""
     store = QuoteStore()
     clock = FakeClock(NOW)
     provider = ReplayProvider(
@@ -82,7 +95,7 @@ def test_replay_provider_load_snapshot_populates_all_configured_symbols():
     )
 
     loaded_count = provider.load_snapshot()
-    assert loaded_count == 5
+    assert loaded_count == 12
 
     snapshot = provider.snapshot()
     assert set(snapshot.keys()) == set(SYMBOLS)

@@ -133,7 +133,7 @@ async def test_alerts_crud_limits_ownership_and_origin_check(client):
     # Bilinmeyen sembol -> 422 FILTER_VIOLATION
     r_bad_sym = await client.post(
         "/alerts",
-        json={"symbol": "DOGEUSDT", "direction": "ABOVE", "price": "1.50"},
+        json={"symbol": "PEPEUSDT", "direction": "ABOVE", "price": "1.50"},
     )
     assert r_bad_sym.status_code == 422
     assert r_bad_sym.json()["error"]["code"] == "FILTER_VIOLATION"

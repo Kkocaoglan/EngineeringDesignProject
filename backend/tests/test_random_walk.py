@@ -16,7 +16,20 @@ from app.market.provider import MarketDataProvider, QuoteStore, get_market_provi
 from app.market.random_walk import RandomWalkProvider, get_random_walk_provider
 
 NOW = datetime(2026, 10, 28, 12, 0, 0, tzinfo=UTC)
-SYMBOLS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"]
+SYMBOLS = [
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "SOLUSDT",
+    "DOGEUSDT",
+    "TRXUSDT",
+    "ADAUSDT",
+    "LINKUSDT",
+    "LTCUSDT",
+    "AVAXUSDT",
+    "NEARUSDT",
+]
 
 
 def test_random_walk_implements_market_data_provider():
@@ -32,13 +45,13 @@ def test_random_walk_implements_market_data_provider():
 
 
 def test_random_walk_load_snapshot_and_decimal_invariants():
-    """5 sembol için başlangıç fiyatlarının Decimal olduğu ve 0 < bid < ask kuralı doğrulanır."""
+    """12 sembol için başlangıç fiyatlarının Decimal olduğu ve 0 < bid < ask kuralı doğrulanır."""
     store = QuoteStore()
     clock = FakeClock(NOW)
     provider = RandomWalkProvider(symbols=SYMBOLS, clock=clock, store=store, seed=42)
 
     count = provider.load_snapshot()
-    assert count == 5
+    assert count == 12
 
     snap = provider.snapshot()
     assert set(snap.keys()) == set(SYMBOLS)
@@ -77,7 +90,7 @@ def test_random_walk_steps_preserve_bid_less_than_ask_and_positive_floor():
     for _ in range(50):
         clock.advance(1.0)
         quotes = provider.step()
-        assert len(quotes) == 5
+        assert len(quotes) == 12
         for q in quotes:
             assert isinstance(q.bid, Decimal)
             assert isinstance(q.ask, Decimal)
