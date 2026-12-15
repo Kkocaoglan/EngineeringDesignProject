@@ -1,0 +1,33 @@
+# SITE_ADDRESS bir genel alan adiysa (orn. 3-120-45-6.sslip.io) Caddy 2 otomatik Let's Encrypt HTTPS alir.
+# SITE_ADDRESS=localhost (veya bos) ise Caddy 2 ACME cagrisi yapmadan otomatik olarak yerel CA (tls internal) kullanir.
+{$SITE_ADDRESS:localhost} {
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	@https protocol https
+	header @https Strict-Transport-Security "max-age=31536000"
+
+	# SSE canli akis: sikistirma ve tamponlama kapali (flush_interval -1)
+	handle /api/stream {
+		uri strip_prefix /api
+		reverse_proxy backend:8000 {
+			flush_interval -1
+		}
+	}
+
+	# Diger API istekleri: basindaki /api silinir (Vite proxy ile ayni davranis)
+	handle_path /api/* {
+		encode zstd gzip
+		reverse_proxy backend:8000
+	}
+
+	# Derlenmis React SPA arayuzu
+	handle {
+		root * /srv
+		encode zstd gzip
+		try_files {path} /index.html
+		file_server
+	}
+}
