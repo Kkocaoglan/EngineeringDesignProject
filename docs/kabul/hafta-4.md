@@ -6,6 +6,9 @@ Bu dosyayı K1 kanıtlarla hazırladı; "onay" alanlarını kontrol eden kişi d
 Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazıldı.
 
 - [ ] ★ 10 senaryo CI'da yeşil (scenarios.csv). Kanıt: `test_money_scenarios.py` (#112, #94) + CI linki ____ · Onay: K1 ____
-- [ ] ★ Ekip dışı biri README ile 15 dakikada kurdu. Kanıt: kişi, süre, notlar ____ · Onay: K2 ____
+- [ ] ★ Ekibin üç üyesi de temiz klonda yalnızca README ile 15 dakikada kurdu.
+      Kanıt: kişi başına süre ve notlar — K1 ____ · K2 ____ · K3 ____ · Onay: K2 ____
+      Not: Rehberde (Ek v1.1 §7, TH4) "ekip dışı biri" yazıyor. Ekip kararıyla (15 Ara) bu şart, üç üyenin her birinin
+      yeni bir `git clone`, `.env.example`'dan üretilen `.env` ve boş veritabanıyla, README dışında yardım almadan kurması olarak uygulandı.
 - [ ] ★ Demo provası 8 dakikanın altında, `v1.0.0` etiketinden ve `seed_demo` ile. Kanıt: süre ____, senaryo #93, etiket #89 · Onay: K1 ____
 - [ ] Rapor tek dosyada, yazarlar belli; `saatler.md` dolu; bilinen sınırlamalar yazılı. Kanıt: #98 · Onay: K2 ____
