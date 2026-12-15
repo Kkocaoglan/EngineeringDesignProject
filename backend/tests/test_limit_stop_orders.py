@@ -20,7 +20,7 @@ from app.orders.quotes import get_quote_source
 from app.orders.service import OrderRequest, cancel_order, execute_order, fill_open_order
 from app.ratelimit import order_limiter
 from app.reconcile import reconcile
-from app.stream.broadcaster import subscribe_portfolio
+from app.stream.broadcaster import subscribe_portfolio, subscribe_user_events
 from tests.conftest import cash_of, count_rows
 
 PASSWORD = "guclu-sifre-123"
@@ -435,3 +435,36 @@ async def test_market_buy_cannot_spend_cash_reserved_by_open_limit_buy(client, a
     assert r2.status_code == 422
     assert r2.json()["error"]["code"] == "INSUFFICIENT_FUNDS"
     assert await cash_of(uid) == "10000.00000000"
+
+
+async def test_cancel_order_notifies_order_updated_only_to_owner(client, assets, market):
+    """İptal edilen emrin order_updated (CANCELLED) olayı yalnızca sahibinin kuyruğuna düşer."""
+    mehmet_id = await login(client, "mehmet@example.com")
+    await client.post("/auth/logout")
+    ayse_id = await login(client, "ayse@example.com")
+
+    r_open = await post_order(client, type="LIMIT", side="BUY",
+                              quantity="0.02", limit_price="90000")
+    assert r_open.status_code == 201
+    order_id = r_open.json()["order_id"]
+
+    with (
+        subscribe_user_events(ayse_id) as sub_owner,
+        subscribe_user_events(mehmet_id) as sub_other,
+    ):
+        r_del = await client.delete(f"/orders/{order_id}")
+        assert r_del.status_code == 200
+        body = r_del.json()
+        assert body["status"] == "CANCELLED"
+
+        assert sub_owner is not None and sub_other is not None
+        assert sub_owner.wakeup.is_set()
+        assert sub_owner.portfolio_dirty is True
+        events = sub_owner.drain_events()
+        assert events == [("order_updated", body)]
+        assert events[0][1]["order_id"] == order_id
+        assert events[0][1]["status"] == "CANCELLED"
+
+        assert not sub_other.wakeup.is_set()
+        assert sub_other.portfolio_dirty is False
+        assert sub_other.drain_events() == []
