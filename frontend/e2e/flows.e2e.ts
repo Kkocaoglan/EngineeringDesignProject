@@ -61,6 +61,7 @@ type MockState = {
   netDeposits: string;
   tradeable: boolean;
   marketHealthy: boolean;
+  sseDisconnected: boolean;
   positions: PositionItem[];
   trades: TradeItem[];
   transfers: TransferMock[];
@@ -85,6 +86,7 @@ function createInitialState(): MockState {
     netDeposits: "10000.00000000",
     tradeable: true,
     marketHealthy: true,
+    sseDisconnected: false,
     positions: [],
     trades: [],
     transfers: [],
@@ -106,6 +108,152 @@ async function setupMockApi(page: Page, state: MockState) {
   await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) =>
     route.fulfill({ status: 200, contentType: "text/css", body: "" })
   );
+
+  // Playwright route.fulfill HTTP gövdesini anında kapattığı için gerçek EventSource
+  // ilk mesajdan hemen sonra onerror(CONNECTING) tetikler. Bu test kabuğu, yalnızca
+  // mock'lu testlerde /api/stream'i açık tutar; 5xx veya x-mock-sse-disconnect: 1
+  // döndüğünde gerçek tarayıcı gibi CONNECTING/CLOSED onerror üretir.
+  await page.addInitScript(() => {
+    type Listener = (ev: Event | MessageEvent) => void;
+
+    class MockBrowserEventSource {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSED = 2;
+
+      readonly CONNECTING = 0;
+      readonly OPEN = 1;
+      readonly CLOSED = 2;
+
+      readyState = 0;
+      url: string;
+      withCredentials: boolean;
+      onopen: ((ev: Event) => void) | null = null;
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: Event) => void) | null = null;
+
+      private listeners = new Map<string, Set<Listener>>();
+      private closed = false;
+      private lastBody: string | null = null;
+      private timer: ReturnType<typeof setTimeout> | null = null;
+      private controller: AbortController | null = null;
+
+      constructor(url: string | URL, init?: EventSourceInit) {
+        this.url = String(url);
+        this.withCredentials = Boolean(init?.withCredentials);
+        void this.poll();
+      }
+
+      addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        const fn: Listener =
+          typeof listener === "function"
+            ? (ev) => listener(ev)
+            : (ev) => listener.handleEvent(ev);
+        let set = this.listeners.get(type);
+        if (!set) {
+          set = new Set();
+          this.listeners.set(type, set);
+        }
+        set.add(fn);
+      }
+
+      removeEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        const set = this.listeners.get(type);
+        if (!set) return;
+        for (const fn of set) {
+          if (fn === listener) set.delete(fn);
+        }
+      }
+
+      close() {
+        this.closed = true;
+        this.readyState = MockBrowserEventSource.CLOSED;
+        if (this.timer !== null) {
+          clearTimeout(this.timer);
+          this.timer = null;
+        }
+        this.controller?.abort();
+      }
+
+      private dispatch(type: string, ev: Event | MessageEvent) {
+        if (type === "open") this.onopen?.(ev);
+        if (type === "error") this.onerror?.(ev);
+        if (type === "message") this.onmessage?.(ev as MessageEvent);
+        const set = this.listeners.get(type);
+        if (set) {
+          for (const fn of set) fn(ev);
+        }
+      }
+
+      private scheduleNext() {
+        if (this.closed || this.readyState === MockBrowserEventSource.CLOSED) return;
+        this.timer = setTimeout(() => {
+          void this.poll();
+        }, 250);
+      }
+
+      private async poll() {
+        if (this.closed) return;
+        this.controller = new AbortController();
+        try {
+          const res = await fetch(this.url, {
+            credentials: this.withCredentials ? "include" : "same-origin",
+            headers: { Accept: "text/event-stream" },
+            signal: this.controller.signal,
+          });
+          if (this.closed) return;
+
+          if (!res.ok || res.headers.get("x-mock-sse-disconnect") === "1") {
+            this.lastBody = null;
+            this.readyState =
+              res.headers.get("x-mock-sse-closed") === "1"
+                ? MockBrowserEventSource.CLOSED
+                : MockBrowserEventSource.CONNECTING;
+            this.dispatch("error", new Event("error"));
+            this.scheduleNext();
+            return;
+          }
+
+          const body = await res.text();
+          if (this.closed) return;
+
+          if (this.readyState !== MockBrowserEventSource.OPEN) {
+            this.readyState = MockBrowserEventSource.OPEN;
+            this.dispatch("open", new Event("open"));
+          }
+
+          if (body !== this.lastBody) {
+            this.lastBody = body;
+            const blocks = body.split(/\r?\n\r?\n/);
+            for (const block of blocks) {
+              if (!block.trim()) continue;
+              let eventType = "message";
+              const dataLines: string[] = [];
+              for (const line of block.split(/\r?\n/)) {
+                if (line.startsWith("event:")) {
+                  eventType = line.slice(6).trim();
+                } else if (line.startsWith("data:")) {
+                  dataLines.push(line.slice(5).trimStart());
+                }
+              }
+              if (dataLines.length > 0) {
+                this.dispatch(eventType, new MessageEvent(eventType, { data: dataLines.join("\n") }));
+              }
+            }
+          }
+        } catch {
+          if (this.closed) return;
+          this.lastBody = null;
+          this.readyState = MockBrowserEventSource.CONNECTING;
+          this.dispatch("error", new Event("error"));
+        }
+        this.scheduleNext();
+      }
+    }
+
+    (window as unknown as { EventSource: typeof MockBrowserEventSource }).EventSource =
+      MockBrowserEventSource;
+  });
 
   await page.route("**/api/**", async (route) => {
     const req = route.request();
@@ -358,6 +506,14 @@ async function setupMockApi(page: Page, state: MockState) {
     }
 
     if (path === "/stream" && method === "GET") {
+      if (state.sseDisconnected) {
+        await route.fulfill({
+          status: 503,
+          headers: { "x-mock-sse-disconnect": "1" },
+          body: "",
+        });
+        return;
+      }
       const marketState = state.marketHealthy ? "HEALTHY" : "DOWN";
       const closed = state.tradeable && state.marketHealthy ? [] : ["BTCUSDT", "ETHUSDT"];
       let sseBody =
@@ -1034,7 +1190,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
   });
 
-  test("Akış 12 (#68): Eşit zaman damgasında backend tradeable:false değeri SSE kaydını ezer", async ({
+  test("Akış 12 (#68/#138): Eşit zaman damgasında backend tradeable:false ve fiyatı SSE kaydını ezer", async ({
     page,
   }) => {
     const state = createInitialState();
@@ -1067,8 +1223,8 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
         body: JSON.stringify([
           {
             symbol: "BTCUSDT",
-            bid: "100000.00000000",
-            ask: "100010.00000000",
+            bid: "99999.00000000",
+            ask: "100009.00000000",
             spread: "10.00000000",
             received_at: sameTs,
             tradeable: false,
@@ -1077,9 +1233,18 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
       });
     });
 
+    const marketsDone = page.waitForResponse(
+      (res) => res.url().includes("/api/markets") && res.status() === 200
+    );
     await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await marketsDone;
+
     const btcRow = page.locator(".market-table tbody tr", { hasText: "BTC/USDT" });
-    await expect(btcRow).toContainText(/işleme kapalı/i, { timeout: 10000 });
+    // SSE gerçekten canlı olmalı; "!isLive -> Bağlantı yok" dalından yanlış pozitif geçmemeli
+    await expect(btcRow).not.toContainText("Bağlantı yok");
+    await expect(btcRow).toContainText("İşleme kapalı");
+    // Eşit zaman damgasında backend satırı (99999.00) SSE kaydının (100000.00) üzerine yazmış olmalı
+    await expect(btcRow).toContainText("99999.00");
     await page.locator(".order-form input").fill("0.01");
     await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
   });
@@ -1226,5 +1391,37 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
       timeout: 10000,
     });
     await expect(openOrdersSection).toContainText("Açık emriniz yok.");
+  });
+
+  test("Akış 16 (#138): SSE bağlantısı kopunca rozet yeniden bağlanıyor durumuna geçer, emir kilitlenir ve geri gelince açılır", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    const btcRow = page.locator(".market-table tbody tr", { hasText: "BTC/USDT" });
+    const notice = page.locator(".market-notice");
+    const submitBtn = page.getByRole("button", { name: "Emri ver" });
+
+    // 1) Başlangıçta canlı ve işlem açık
+    await expect(btcRow).toBeVisible();
+    await expect(notice).toContainText("Canlı bağlantı aktif");
+    await page.locator(".order-form input").fill("0.01");
+    await expect(submitBtn).toBeEnabled();
+
+    // 2) SSE akışı kopunca (onerror / CONNECTING) canlı rozeti kalkar ve emir kilitlenir
+    state.sseDisconnected = true;
+    await expect(notice).toContainText("Yeniden bağlanıyor...");
+    await expect(notice).not.toContainText("Canlı bağlantı aktif");
+    await expect(btcRow).toContainText("Bağlantı yok — işleme kapalı");
+    await expect(submitBtn).toBeDisabled();
+
+    // 3) Akış geri gelince sağlıklı duruma döner ve emir yeniden açılır
+    state.sseDisconnected = false;
+    await expect(notice).toContainText("Canlı bağlantı aktif");
+    await expect(btcRow).not.toContainText("Bağlantı yok");
+    await expect(submitBtn).toBeEnabled();
   });
 });
