@@ -29,7 +29,7 @@ from app.account.service import available_cash
 from app.config import get_settings
 from app.errors import AppError
 from app.models import Account, Asset, CashEntry, Order, Position, Trade
-from app.money import floor_to_step, fmt, mul, q8
+from app.money import floor_to_step, fmt, mul, q8, quantity_for_quote
 from app.orders.quotes import Quote, QuoteSource, QuoteStale
 from app.orders.rules import (
     AssetRules,
@@ -53,11 +53,12 @@ class OrderRequest:
     idempotency_key: uuid.UUID
     symbol: str
     side: Side
-    quantity: Decimal
+    quantity: Decimal | None = None
     expected_price: Decimal | None = None
     order_type: OrderType = "MARKET"
     limit_price: Decimal | None = None
     stop_price: Decimal | None = None
+    quote_amount: Decimal | None = None
 
 
 decision_log = logging.getLogger("app.orders.decision")
@@ -75,10 +76,12 @@ class _Decision:
 
 
 def _log_decision(req: OrderRequest, d: _Decision, result: str) -> None:
+    qty = fmt(req.quantity) if req.quantity is not None else "-"
+    quote_amount = fmt(req.quote_amount) if req.quote_amount is not None else "-"
     decision_log.info(
-        "order_decision account=%s key=%s symbol=%s side=%s qty=%s result=%s price=%s "
-        "quote_age_ms=%s",
-        d.account_id, req.idempotency_key, req.symbol, req.side, fmt(req.quantity), result,
+        "order_decision account=%s key=%s symbol=%s side=%s qty=%s quote_amount=%s result=%s "
+        "price=%s quote_age_ms=%s",
+        d.account_id, req.idempotency_key, req.symbol, req.side, qty, quote_amount, result,
         fmt(d.price) if d.price is not None else "-",
         d.quote_age_ms if d.quote_age_ms is not None else "-",
     )
@@ -90,15 +93,32 @@ def iso_utc(dt: datetime) -> str:
 
 def _order_request_hash(req: OrderRequest) -> str:
     if req.order_type == "MARKET":
-        return request_hash(req.symbol, req.side, req.quantity, req.expected_price)
+        return request_hash(req.symbol, req.side, req.quantity, req.expected_price,
+                            req.quote_amount)
     ep = fmt(req.expected_price) if req.expected_price is not None else "-"
     lp = fmt(req.limit_price) if req.limit_price is not None else "-"
     sp = fmt(req.stop_price) if req.stop_price is not None else "-"
-    raw = f"{req.order_type}|{req.symbol}|{req.side}|{fmt(req.quantity)}|{ep}|{lp}|{sp}"
+    qty = fmt(req.quantity) if req.quantity is not None else "-"
+    raw = f"{req.order_type}|{req.symbol}|{req.side}|{qty}|{ep}|{lp}|{sp}"
+    if req.quote_amount is not None:
+        raw += f"|Q:{fmt(req.quote_amount)}"
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def _validate_order_request(req: OrderRequest) -> None:
+    if req.quantity is not None and req.quote_amount is not None:
+        raise AppError(422, "VALIDATION_ERROR",
+                       "quantity ve quote_amount aynı anda gönderilemez.")
+    if req.quantity is None and req.quote_amount is None:
+        raise AppError(422, "VALIDATION_ERROR",
+                       "quantity veya quote_amount alanlarından biri zorunlu.")
+    if req.quote_amount is not None:
+        if req.order_type != "MARKET" or req.side != "BUY":
+            raise AppError(422, "VALIDATION_ERROR",
+                           "quote_amount yalnızca MARKET BUY emirlerinde kullanılabilir.")
+        if req.quote_amount <= 0:
+            raise AppError(422, "VALIDATION_ERROR",
+                           "quote_amount 0'dan büyük olmalı.")
     if req.order_type == "MARKET":
         if req.limit_price is not None or req.stop_price is not None:
             raise AppError(422, "VALIDATION_ERROR",
@@ -304,15 +324,22 @@ async def _fill_order(session: AsyncSession, account: Account, req: OrderRequest
         held = position.quantity if position else Decimal("0")
         reserved_qty = await _reserved_sell_quantity(session, account.id, req.symbol)
         sellable = q8(held - reserved_qty)
+    if req.quote_amount is not None:
+        quantity = quantity_for_quote(
+            req.quote_amount, quote.ask, settings.fee_rate, rules.step_size
+        )
+    else:
+        assert req.quantity is not None
+        quantity = req.quantity
     order, trade, fill = await _commit_fill(
-        session, account, rules, quote, req.symbol, req.side, req.quantity,
+        session, account, rules, quote, req.symbol, req.side, quantity,
         create_order_args={
             "account_id": account.id,
             "idempotency_key": req.idempotency_key,
             "request_hash": req_hash,
             "symbol": req.symbol,
             "side": req.side,
-            "requested_quantity": req.quantity,
+            "requested_quantity": quantity,
             "expected_price": req.expected_price,
         },
         spendable=spendable,
@@ -329,6 +356,7 @@ async def _place_open_order(session: AsyncSession, account: Account, req: OrderR
     rules = await _load_rules(session, req.symbol)
     trigger_price = req.limit_price if req.order_type == "LIMIT" else req.stop_price
     assert trigger_price is not None
+    assert req.quantity is not None  # quote_amount yalnızca MARKET BUY'da geçerli
     decision.price = trigger_price
 
     qty = floor_to_step(req.quantity, rules.step_size)

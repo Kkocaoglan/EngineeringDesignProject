@@ -14,7 +14,8 @@ OrderStatus = Literal["OPEN", "FILLED", "CANCELLED", "REJECTED"]
 class OrderIn(BaseModel):
     symbol: Symbol
     side: Literal["BUY", "SELL"]
-    quantity: DecimalStr
+    quantity: DecimalStr | None = None
+    quote_amount: DecimalStr | None = None
     type: OrderType = "MARKET"
     limit_price: DecimalStr | None = None
     stop_price: DecimalStr | None = None
@@ -22,6 +23,15 @@ class OrderIn(BaseModel):
 
     @model_validator(mode="after")
     def _validate_order_type_fields(self) -> "OrderIn":
+        if self.quantity is not None and self.quote_amount is not None:
+            raise ValueError("quantity ve quote_amount aynı anda gönderilemez.")
+        if self.quantity is None and self.quote_amount is None:
+            raise ValueError("quantity veya quote_amount alanlarından biri zorunlu.")
+        if self.quote_amount is not None:
+            if self.type != "MARKET" or self.side != "BUY":
+                raise ValueError("quote_amount yalnızca MARKET BUY emirlerinde kullanılabilir.")
+            if Decimal(self.quote_amount) <= 0:
+                raise ValueError("quote_amount 0'dan büyük olmalı.")
         if self.type == "MARKET":
             if self.limit_price is not None or self.stop_price is not None:
                 raise ValueError("MARKET emirde limit_price veya stop_price gönderilemez.")

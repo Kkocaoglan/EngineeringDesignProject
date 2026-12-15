@@ -41,12 +41,16 @@ class PositionAfter:
     realized_pnl: Decimal  # sadece satışta sıfırdan farklı
 
 
-def request_hash(symbol: str, side: Side, quantity: Decimal,
-                 expected_price: Decimal | None) -> str:
+def request_hash(symbol: str, side: Side, quantity: Decimal | None,
+                 expected_price: Decimal | None,
+                 quote_amount: Decimal | None = None) -> str:
     """Emrin içeriğinin özeti. Aynı Idempotency-Key + farklı özet → 422 IDEMPOTENCY_KEY_REUSED.
     Sayılar normalize edilir: "0.01" ile "0.010" aynı emirdir."""
+    qty = fmt(quantity) if quantity is not None else "-"
     price = fmt(expected_price) if expected_price is not None else "-"
-    raw = f"{symbol}|{side}|{fmt(quantity)}|{price}"
+    raw = f"{symbol}|{side}|{qty}|{price}"
+    if quote_amount is not None:
+        raw += f"|Q:{fmt(quote_amount)}"
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
