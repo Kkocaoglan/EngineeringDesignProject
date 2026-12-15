@@ -6,11 +6,11 @@ Bu dosyayı K1 kanıtlarla hazırladı; "onay" alanlarını kontrol eden kişi d
 Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazıldı.
 
 ## K1 maddeleri (kontrol eden: K2)
-- [ ] ★ Temiz klonda `docker compose up --build` çalışıyor. Kanıt: K2 kendi bilgisayarında dener, çıktı/ekran görüntüsü: ____ · Onay: K2 ____
-- [ ] ★ Kayıtta bakiye tam `10000.00000000`, tek `INITIAL` kaydı, şifre `$argon2id$` ile başlıyor.
-      Kanıt: `test_auth.py::test_register_creates_user_with_starting_cash`, `test_duplicate_register_leaves_single_account` (#19, 4 Eki) · Onay: K2 ____
-- [ ] ★ CI main için zorunlu ve yeşil. Kanıt: branch protection (backend, frontend zorunlu) + son main CI linki ____ · Onay: K2 ____
-- [ ] 409 / 401 durumları. Kanıt: `test_duplicate_email_returns_409`, `test_login_wrong_password_returns_401`, `test_me_without_cookie_returns_401` · Onay: K2 ____
+- [x] ★ Temiz klonda `docker compose up --build` çalışıyor. Kanıt: K2 kendi bilgisayarında denedi (`docker compose up -d --build`): `db` (healthy), `backend` (healthy), `frontend` (Up, `http://localhost:5173` HTTP 200); `/health` `{"status":"ok"}`, `/ready` `{"db":"ok","market":"HEALTHY","symbols_open":5}` · Onay: K2 (Hatice)
+- [x] ★ Kayıtta bakiye tam `10000.00000000`, tek `INITIAL` kaydı, şifre `$argon2id$` ile başlıyor.
+      Kanıt: `test_auth.py::test_register_creates_user_with_starting_cash`, `test_duplicate_register_leaves_single_account` (#19, 4 Eki) — K2 yerel ortamında PostgreSQL 16 ile `pytest -q tests/test_auth.py` çalıştırılarak doğrulandı (yeşil) · Onay: K2 (Hatice)
+- [x] ★ CI main için zorunlu ve yeşil. Kanıt: branch protection (`backend`, `frontend` zorunlu) + son `main` CI linki `https://github.com/Kkocaoglan/EngineeringDesignProject/actions/runs/49551978764` (`935773f`, `success`) · Onay: K2 (Hatice)
+- [x] 409 / 401 durumları. Kanıt: `test_duplicate_email_returns_409`, `test_login_wrong_password_returns_401`, `test_me_without_cookie_returns_401` — K2 yerel ortamında PostgreSQL 16 ile `pytest -q tests/test_auth.py` çalıştırılarak doğrulandı (yeşil) · Onay: K2 (Hatice)
 
 ## K3 maddeleri (kontrol eden: K1)
 - [x] ★ 5 sembolün fiyatı `/markets`'te ve ekranda saniyede bir güncelleniyor.
@@ -23,3 +23,6 @@ Tarihler gerçek birleşme tarihleridir; geç geçen maddeler olduğu gibi yazı
 ## K1 notu
 - K3 ★ canlı fiyat/SSE maddesi `test_markets_api.py`, `test_stream_api.py`, `useLiveStream.ts`/`Market.tsx` ve `docs/kabul/3.15-gecikme-ve-kesinti-olcumu.md` (ort. `1000.9 ms` SSE aralığı, 5 sembol) kanıtlarıyla onaylandı.
 - K3 yeniden bağlanma maddesi `test_binance_reconnect.py`, `test_outage_recovery.py` ve `docs/kabul/3.12-replay-ve-kesinti-testi.md` (`15.48 sn` otomatik toparlanma) kanıtlarıyla onaylandı.
+
+## K2 notu
+- K1 maddeleri K2 bilgisayarında `docker compose up -d --build` (`/health` + `/ready` + `localhost:5173` HTTP 200), gerçek PostgreSQL 16 üzerinde `pytest -q tests/test_auth.py` ve son `main` CI koşusu (`runs/49551978764`) ile doğrulandı; K2 ve K3 maddelerine dokunulmadı.
