@@ -4,6 +4,7 @@ import type { AlertEventPayload, OrderEventPayload } from "../utils/notification
 export type MarketStatus =
   | "Canlı bağlantı aktif"
   | "Canlı veri alınamıyor"
+  | "Yeniden bağlanıyor..."
   | "Bağlantı hatası"
   | "Bağlanıyor..."
   | "Piyasa verisi alınamadı";
@@ -148,14 +149,13 @@ function openSharedEventSource() {
 
   es.onerror = () => {
     if (sharedEventSource !== es) return;
-    if (!sharedHasServerStatus || es.readyState === EventSource.CLOSED) {
-      sharedState = {
-        ...sharedState,
-        status: "Bağlantı hatası",
-        hasMarketStatus: false,
-      };
-      emitState();
-    }
+    sharedHasServerStatus = false;
+    sharedState = {
+      ...sharedState,
+      status: es.readyState === EventSource.CLOSED ? "Bağlantı hatası" : "Yeniden bağlanıyor...",
+      hasMarketStatus: false,
+    };
+    emitState();
   };
 }
 
