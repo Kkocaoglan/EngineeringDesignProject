@@ -27,7 +27,7 @@ from app.market.provider import MarketDataProvider, QuoteStore, get_market_provi
 from app.money import fmt
 from app.orders.quotes import QuoteSource, get_quote_source
 from app.portfolio.service import build_portfolio
-from app.stream.broadcaster import subscribe_portfolio
+from app.stream.broadcaster import subscribe_user_events
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ async def generate_stream_events(
 
     quote_source: QuoteSource = quotes if quotes is not None else guard
 
-    with subscribe_portfolio(resolved_user_id) as wakeup_event:
+    with subscribe_user_events(resolved_user_id) as user_sub:
         last_status = guard.market_status()
         yield f"event: market_status\ndata: {json.dumps(last_status)}\n\n"
 
@@ -129,9 +129,11 @@ async def generate_stream_events(
 
             yield f"event: quote\ndata: {json.dumps(quotes_data)}\n\n"
 
-            if resolved_user_id is not None:
-                if wakeup_event is not None:
-                    wakeup_event.clear()
+            if resolved_user_id is not None and user_sub is not None:
+                user_sub.wakeup.clear()
+                user_sub.portfolio_dirty = False
+                for event_name, payload in user_sub.drain_events():
+                    yield f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
                 pf_chunk = await _portfolio_sse_chunk(
                     user_id=resolved_user_id,
                     store=store,
@@ -145,7 +147,7 @@ async def generate_stream_events(
             if interval_seconds <= 0:
                 break
 
-            if wakeup_event is None:
+            if user_sub is None:
                 await asyncio.sleep(interval_seconds)
             else:
                 loop = asyncio.get_running_loop()
@@ -155,11 +157,14 @@ async def generate_stream_events(
                     if remaining <= 0:
                         break
                     try:
-                        await asyncio.wait_for(wakeup_event.wait(), timeout=remaining)
+                        await asyncio.wait_for(user_sub.wakeup.wait(), timeout=remaining)
                     except TimeoutError:
                         break
-                    wakeup_event.clear()
-                    if resolved_user_id is not None:
+                    user_sub.wakeup.clear()
+                    for event_name, payload in user_sub.drain_events():
+                        yield f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
+                    if user_sub.portfolio_dirty and resolved_user_id is not None:
+                        user_sub.portfolio_dirty = False
                         pf_chunk = await _portfolio_sse_chunk(
                             user_id=resolved_user_id,
                             store=store,
