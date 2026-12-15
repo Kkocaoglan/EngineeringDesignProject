@@ -1,3 +1,5 @@
+import Decimal from "decimal.js";
+
 export type MarketRow = {
   symbol: string;
   bid: string | null;
@@ -7,7 +9,64 @@ export type MarketRow = {
   tradeable: boolean;
 };
 
+export type QuoteInput = {
+  symbol: string;
+  bid: string;
+  ask: string;
+  received_at: string;
+};
+
 export type CoinRow = MarketRow & { dir: "up" | "down" | null; tick: number };
+
+/**
+ * SSE `quote` olayını mevcut coin listesine uygular.
+ * Backend bayat fiyatları da saniyede bir SSE `quote` ile yayınlayabildiği için
+ * burada `tradeable: true` yazılmaz: mevcut satırın `tradeable` değeri korunur,
+ * ilk kez SSE ile eklenen satır `tradeable: false` başlar (`isLive && hasMarketStatus` açar).
+ */
+export function applyQuoteUpdates(prev: CoinRow[], quotes: QuoteInput[]): CoinRow[] {
+  if (quotes.length === 0) return prev;
+  const quoteBySymbol = new Map(quotes.map((q) => [q.symbol, q]));
+  const seen = new Set<string>();
+
+  const updated = prev.map((c) => {
+    const q = quoteBySymbol.get(c.symbol);
+    if (!q) return c;
+    seen.add(c.symbol);
+    let { dir, tick } = c;
+    if (c.bid !== null && !new Decimal(q.bid).eq(c.bid)) {
+      dir = new Decimal(q.bid).gt(c.bid) ? "up" : "down";
+      tick = c.tick + 1;
+    }
+    return {
+      ...c,
+      bid: q.bid,
+      ask: q.ask,
+      received_at: q.received_at,
+      spread: new Decimal(q.ask).minus(q.bid).toFixed(),
+      dir,
+      tick,
+    };
+  });
+
+  for (const q of quotes) {
+    if (!seen.has(q.symbol)) {
+      seen.add(q.symbol);
+      updated.push({
+        symbol: q.symbol,
+        bid: q.bid,
+        ask: q.ask,
+        spread: new Decimal(q.ask).minus(q.bid).toFixed(),
+        received_at: q.received_at,
+        tradeable: false,
+        dir: null,
+        tick: 0,
+      });
+    }
+  }
+
+  return updated;
+}
 
 /**
  * `/api/markets` cevabını mevcut (SSE ile dolmuş olabilecek) coin listesiyle birleştirir.
