@@ -709,6 +709,10 @@
             "title": "Realized Pnl",
             "type": "string"
           },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
           "unrealized_pnl": {
             "title": "Unrealized Pnl",
             "type": "string"
@@ -725,7 +729,8 @@
           "unrealized_pnl",
           "valued_at",
           "positions",
-          "net_deposits"
+          "net_deposits",
+          "stale"
         ],
         "title": "PortfolioOut",
         "type": "object"
