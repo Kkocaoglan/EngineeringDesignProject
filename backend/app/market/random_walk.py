@@ -1,6 +1,6 @@
 """Rastgele yürüyüş fiyat sağlayıcısı (RandomWalkProvider) (K2 · görev 2.15 / #47).
 
-- MARKET_SOURCE=random iken 5 sembol (BTCUSDT, ETHUSDT, BNBUSDT, XRPUSDT, SOLUSDT) için
+- MARKET_SOURCE=random iken yapılandırılmış semboller (varsayılan 12 sembol) için
   internetsiz ortamda rastgele yürüyüş (random walk) bid/ask fiyatları üretir.
 - MarketDataProvider protokolünü uygular: is_connected, run(), get_quote(), snapshot().
 - Tüm fiyat ve miktarlar Decimal'dır; asla float kullanılmaz.
@@ -28,6 +28,13 @@ DEFAULT_INITIAL_BIDS: dict[str, Decimal] = {
     "BNBUSDT": Decimal("580.00000000"),
     "XRPUSDT": Decimal("0.55000000"),
     "SOLUSDT": Decimal("150.00000000"),
+    "DOGEUSDT": Decimal("0.15000000"),
+    "TRXUSDT": Decimal("0.28000000"),
+    "ADAUSDT": Decimal("0.35000000"),
+    "LINKUSDT": Decimal("12.00000000"),
+    "LTCUSDT": Decimal("70.00000000"),
+    "AVAXUSDT": Decimal("20.00000000"),
+    "NEARUSDT": Decimal("3.50000000"),
 }
 
 DEFAULT_TICK_SIZES: dict[str, Decimal] = {
@@ -36,6 +43,13 @@ DEFAULT_TICK_SIZES: dict[str, Decimal] = {
     "BNBUSDT": Decimal("0.05000000"),
     "XRPUSDT": Decimal("0.00010000"),
     "SOLUSDT": Decimal("0.02000000"),
+    "DOGEUSDT": Decimal("0.00001000"),
+    "TRXUSDT": Decimal("0.00010000"),
+    "ADAUSDT": Decimal("0.00010000"),
+    "LINKUSDT": Decimal("0.00100000"),
+    "LTCUSDT": Decimal("0.01000000"),
+    "AVAXUSDT": Decimal("0.00100000"),
+    "NEARUSDT": Decimal("0.00100000"),
 }
 
 FALLBACK_INITIAL_BID = Decimal("100.00000000")
@@ -44,7 +58,7 @@ DEFAULT_DEPTH_QTY = Decimal("100.00000000")
 
 
 class RandomWalkProvider:
-    """5 sembol için internetsiz rastgele yürüyüş (random walk) fiyat sağlayıcısı."""
+    """Yapılandırılmış semboller için internetsiz rastgele yürüyüş fiyat sağlayıcısı."""
 
     def __init__(
         self,

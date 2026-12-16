@@ -11,7 +11,20 @@ from app.config import get_settings
 from app.db import engine
 from app.market.exchange_info import parse_asset_rows, sync_assets
 
-SYMBOLS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"]
+SYMBOLS = [
+    "BTCUSDT",
+    "ETHUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "SOLUSDT",
+    "DOGEUSDT",
+    "TRXUSDT",
+    "ADAUSDT",
+    "LINKUSDT",
+    "LTCUSDT",
+    "AVAXUSDT",
+    "NEARUSDT",
+]
 SAMPLE = json.loads(
     (Path(__file__).parent / "fixtures" / "exchange_info_sample.json").read_text(encoding="utf-8")
 )
@@ -40,11 +53,11 @@ async def _all_assets() -> dict[str, tuple]:
         return {r[0]: tuple(r[1:]) for r in rows}
 
 
-async def test_sync_writes_five_correct_rows():
+async def test_sync_writes_all_configured_rows():
     async with _client(_ok) as client:
         written = await sync_assets(SYMBOLS, client=client)
 
-    assert written == 5
+    assert written == 12
     rows = await _all_assets()
     assert sorted(rows) == sorted(SYMBOLS)
     assert rows["BTCUSDT"] == (
@@ -65,10 +78,10 @@ async def test_sync_updates_existing_rows():
         await conn.execute(text("UPDATE assets SET tick_size = 1, min_notional = 99"))
 
     async with _client(_ok) as client:
-        assert await sync_assets(SYMBOLS, client=client) == 5
+        assert await sync_assets(SYMBOLS, client=client) == 12
 
     rows = await _all_assets()
-    assert len(rows) == 5
+    assert len(rows) == 12
     assert rows["BTCUSDT"][2] == Decimal("0.01")
     assert rows["BTCUSDT"][5] == Decimal("5")
 
@@ -88,7 +101,7 @@ async def test_binance_unreachable_keeps_old_values_and_does_not_crash(monkeypat
 async def test_replay_mode_loads_fixture_when_binance_unreachable(monkeypatch):
     monkeypatch.setattr(get_settings(), "market_source", "replay")
     async with _client(_down) as client:
-        assert await sync_assets(SYMBOLS, client=client) == 5
+        assert await sync_assets(SYMBOLS, client=client) == 12
 
     rows = await _all_assets()
     assert sorted(rows) == sorted(SYMBOLS)
@@ -114,8 +127,8 @@ async def test_http_error_and_broken_payload_do_not_crash(monkeypatch):
 def test_parse_skips_non_trading_and_missing_symbols():
     payload = json.loads(json.dumps(SAMPLE))
     payload["symbols"][0]["status"] = "BREAK"  # BTCUSDT işleme kapalı
-    rows = parse_asset_rows(payload, [*SYMBOLS, "DOGEUSDT"])  # DOGEUSDT cevapta yok
-    assert [r["symbol"] for r in rows] == ["ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"]
+    rows = parse_asset_rows(payload, [*SYMBOLS, "PEPEUSDT"])  # PEPEUSDT cevapta yok
+    assert [r["symbol"] for r in rows] == SYMBOLS[1:]
 
 
 def test_parse_skips_symbol_without_required_filter():
@@ -125,4 +138,4 @@ def test_parse_skips_symbol_without_required_filter():
     ]
     rows = parse_asset_rows(payload, SYMBOLS)
     assert "ETHUSDT" not in [r["symbol"] for r in rows]
-    assert len(rows) == 4
+    assert len(rows) == 11

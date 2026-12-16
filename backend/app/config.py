@@ -28,7 +28,10 @@ class Settings(BaseSettings):
     starting_cash: Decimal = Decimal("10000")
     fee_rate: Decimal = Decimal("0.001")
     price_tolerance: Decimal = Decimal("0.01")
-    symbols: str = "BTCUSDT,ETHUSDT,BNBUSDT,XRPUSDT,SOLUSDT"
+    symbols: str = (
+        "BTCUSDT,ETHUSDT,BNBUSDT,XRPUSDT,SOLUSDT,"
+        "DOGEUSDT,TRXUSDT,ADAUSDT,LINKUSDT,LTCUSDT,AVAXUSDT,NEARUSDT"
+    )
     market_source: str = "live"
     binance_rest_url: str = "https://data-api.binance.vision"
     binance_ws_url: str = "wss://data-stream.binance.vision"

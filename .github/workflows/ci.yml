@@ -29,7 +29,7 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://app:app@localhost:5432/app_test
       SECRET_KEY: ci-test-secret-key-en-az-32-karakter-uzun
       MARKET_SOURCE: replay # CI ASLA Binance'a bağlanmaz
-      SYMBOLS: BTCUSDT,ETHUSDT,BNBUSDT,XRPUSDT,SOLUSDT
+      SYMBOLS: BTCUSDT,ETHUSDT,BNBUSDT,XRPUSDT,SOLUSDT,DOGEUSDT,TRXUSDT,ADAUSDT,LINKUSDT,LTCUSDT,AVAXUSDT,NEARUSDT
       FEE_RATE: "0.001"
       STARTING_CASH: "10000"
       DB_POOL: "null"

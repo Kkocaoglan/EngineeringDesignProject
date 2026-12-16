@@ -135,7 +135,7 @@ async def test_depth_exceeded(user_id, quotes):
 
 
 async def test_unknown_symbol(user_id, quotes):
-    e = await rejected(user_id, buy("1", symbol="DOGEUSDT"), quotes)
+    e = await rejected(user_id, buy("1", symbol="PEPEUSDT"), quotes)
     assert e.code == "FILTER_VIOLATION"
 
 

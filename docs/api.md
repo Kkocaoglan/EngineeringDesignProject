@@ -18,7 +18,7 @@ Kurallar:
 
 ## Sistem
 GET /health → 200 {"status":"ok"}
-GET /ready  → 200 {"db":"ok","market":"HEALTHY","symbols_open":5} | 503
+GET /ready  → 200 {"db":"ok","market":"HEALTHY","symbols_open":12} | 503
 
 ## Kimlik (K1)
 POST /auth/register {email, password}  → 201 {id, email}
