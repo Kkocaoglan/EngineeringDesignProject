@@ -1,7 +1,15 @@
 import Decimal from "decimal.js";
 
-// Fiyatın ekranda kaç basamakla gösterileceği (varsayılan 2)
-export const PRICE_DIGITS: Record<string, number> = { XRPUSDT: 4 };
+// Fiyatın ekranda kaç basamakla gösterileceği (Binance tickSize ile uyumlu; varsayılan 2)
+export const PRICE_DIGITS: Record<string, number> = {
+  XRPUSDT: 4,
+  DOGEUSDT: 5,
+  TRXUSDT: 4,
+  ADAUSDT: 4,
+  LINKUSDT: 3,
+  AVAXUSDT: 3,
+  NEARUSDT: 3,
+};
 
 export function digitsOf(symbol: string): number {
   return PRICE_DIGITS[symbol] ?? 2;

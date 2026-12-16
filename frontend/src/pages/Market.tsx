@@ -33,17 +33,10 @@ import {
   type OrderOk,
   type OrderType,
 } from "../utils/orderPreview";
+import { filterCoinsByQuery, formatPair, getBaseAsset, getCoinName } from "../utils/symbols";
 
 /* ---------- Ayarlar ---------- */
 const ORDER_URL = "/api/orders";
-
-const NAMES: Record<string, string> = {
-  BTCUSDT: "Bitcoin",
-  ETHUSDT: "Ethereum",
-  BNBUSDT: "BNB",
-  XRPUSDT: "XRP",
-  SOLUSDT: "Solana",
-};
 
 /* ---------- Emir gönderme ---------- */
 type SubmitResult =
@@ -97,12 +90,13 @@ export default function Market() {
   const { lang } = useLanguage();
   const en = lang === "en";
   const [coins, setCoins] = useState<Coin[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
   const [marketsError, setMarketsError] = useState<"retry" | "auth" | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [cash, setCash] = useState<string | null>(user?.available_cash ?? user?.cash ?? null);
 
-  // Emir paneli
-  const [selected, setSelected] = useState<string | null>("BTCUSDT");
+  // Emir paneli (ilk sembol /markets gelince dinamik seçilir)
+  const [selected, setSelected] = useState<string | null>(null);
   const [orderType, setOrderType] = useState<OrderType>("MARKET");
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [quantity, setQuantity] = useState("");
@@ -254,7 +248,10 @@ export default function Market() {
   const isCoinClosed = (coin: Coin) =>
     checkCoinClosed(coin, isLive, hasMarketStatus, symbolsClosed);
 
-  const selectedCoin = coins.find((c) => c.symbol === selected) ?? null;
+  const activeSymbol =
+    selected && coins.some((c) => c.symbol === selected) ? selected : (coins[0]?.symbol ?? null);
+  const filteredCoins = filterCoinsByQuery(coins, searchQuery);
+  const selectedCoin = coins.find((c) => c.symbol === activeSymbol) ?? null;
   const isSelectedClosed = selectedCoin !== null && isCoinClosed(selectedCoin);
   const isSelectedTradeable = Boolean(selectedCoin && isLive && !isSelectedClosed);
   // Alışta ask, satışta bid (string olarak, sözleşme gereği)
@@ -455,7 +452,19 @@ export default function Market() {
       </div>
 
       <div className="market-grid">
-        <div className="market-table-wrapper">
+        <div className="market-table-column">
+          <div className="market-search-bar">
+            <input
+              id="market-search"
+              type="search"
+              className="market-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={en ? "Search coin (e.g. BTC, DOGE)..." : "Coin ara (örn. BTC, DOGE)..."}
+              aria-label={en ? "Search coin" : "Coin ara"}
+            />
+          </div>
+          <div className="market-table-wrapper">
           <table className="market-table">
             <thead>
               <tr>
@@ -468,7 +477,7 @@ export default function Market() {
               </tr>
             </thead>
             <tbody>
-              {coins.map((coin) => {
+              {filteredCoins.map((coin) => {
                 const seconds =
                   coin.received_at !== null
                     ? Math.max(0, Math.round((now - Date.parse(coin.received_at)) / 1000))
@@ -476,19 +485,21 @@ export default function Market() {
                 const d = digitsOf(coin.symbol);
                 const effect = coin.dir ? `flash-${coin.dir} price-${coin.dir}` : "";
                 const coinClosed = isCoinClosed(coin);
+                const pair = formatPair(coin.symbol);
+                const baseAsset = getBaseAsset(coin.symbol);
 
                 return (
                   <tr
                     key={coin.symbol}
                     onClick={() => selectCoin(coin.symbol)}
-                    className={selected === coin.symbol ? "row-selected" : ""}
+                    className={activeSymbol === coin.symbol ? "row-selected" : ""}
                     style={{
                       cursor: "pointer",
                     }}
                   >
                     <td>
-                      <strong>{coin.symbol.replace("USDT", "/USDT")}</strong>
-                      <span className="market-coin-name">{NAMES[coin.symbol] ?? ""}</span>
+                      <strong>{pair}</strong>
+                      <span className="market-coin-name">{getCoinName(coin.symbol)}</span>
                       {!isLive ? (
                         <span className="market-row-closed">
                           {en ? "Offline — trading halted" : "Bağlantı yok — işleme kapalı"}
@@ -518,8 +529,8 @@ export default function Market() {
                         className="alert-bell-btn"
                         aria-label={
                           en
-                            ? `Set price alert for ${coin.symbol.replace("USDT", "")}`
-                            : `${coin.symbol.replace("USDT", "")} fiyat alarmı kur`
+                            ? `Set price alert for ${baseAsset}`
+                            : `${baseAsset} fiyat alarmı kur`
                         }
                         title={en ? "Set price alert" : "Fiyat alarmı kur"}
                         onClick={(e) => {
@@ -533,6 +544,13 @@ export default function Market() {
                   </tr>
                 );
               })}
+              {coins.length > 0 && filteredCoins.length === 0 && (
+                <tr>
+                  <td colSpan={6}>
+                    {en ? "No matching coins found." : "Aramaya uygun coin bulunamadı."}
+                  </td>
+                </tr>
+              )}
               {coins.length === 0 && (
                 <tr>
                   <td colSpan={6}>
@@ -552,12 +570,13 @@ export default function Market() {
               )}
             </tbody>
           </table>
+          </div>
         </div>
 
         {selectedCoin && (
           <div className="order-form">
             <h2>
-              {selectedCoin.symbol.replace("USDT", "/USDT")} {en ? "Order" : "emri"}
+              {formatPair(selectedCoin.symbol)} {en ? "Order" : "emri"}
             </h2>
 
             <div className="order-type-tabs" role="tablist" aria-label={en ? "Order type" : "Emir türü"}>
@@ -799,7 +818,7 @@ export default function Market() {
               {openOrders.map((o) => (
                 <tr key={o.order_id}>
                   <td>
-                    <strong>{o.symbol.replace("USDT", "/USDT")}</strong>
+                    <strong>{formatPair(o.symbol)}</strong>
                   </td>
                   <td>{o.type === "STOP" ? (en ? "Stop-loss" : "Stop-zarar") : "Limit"}</td>
                   <td className={o.side === "BUY" ? "price-up" : "price-down"}>
@@ -867,7 +886,7 @@ export default function Market() {
               {[...activeAlerts, ...triggeredAlerts].map((a) => (
                 <tr key={a.id}>
                   <td>
-                    <strong>{a.symbol.replace("USDT", "/USDT")}</strong>
+                    <strong>{formatPair(a.symbol)}</strong>
                   </td>
                   <td>
                     {a.direction === "ABOVE"

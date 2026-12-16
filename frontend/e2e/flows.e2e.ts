@@ -1500,4 +1500,110 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
       page.getByText("Emir tutarı en az 10 USDT olmalı (sunucu kuralı).")
     ).toBeVisible();
   });
+
+  test("Akış 18 (#157): 12 sembol + bilinmeyen sembol listelenir, dar ekranda taşmaz, DOGE al-sat ve portföy seçicisi çalışır", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    const twelvePlusUnknown = [
+      { symbol: "BTCUSDT", bid: "100000.00000000", ask: "100010.00000000", spread: "10.00000000", step_size: "0.00001000", min_qty: "0.00001000", min_notional: "5.00000000" },
+      { symbol: "ETHUSDT", bid: "2500.00000000", ask: "2501.00000000", spread: "1.00000000", step_size: "0.00010000", min_qty: "0.00010000", min_notional: "5.00000000" },
+      { symbol: "BNBUSDT", bid: "600.00000000", ask: "600.50000000", spread: "0.50000000", step_size: "0.00100000", min_qty: "0.00100000", min_notional: "5.00000000" },
+      { symbol: "XRPUSDT", bid: "2.10000000", ask: "2.10100000", spread: "0.00100000", step_size: "0.10000000", min_qty: "0.10000000", min_notional: "5.00000000" },
+      { symbol: "SOLUSDT", bid: "180.00000000", ask: "180.10000000", spread: "0.10000000", step_size: "0.00100000", min_qty: "0.00100000", min_notional: "5.00000000" },
+      { symbol: "DOGEUSDT", bid: "0.15000000", ask: "0.15010000", spread: "0.00010000", step_size: "1.00000000", min_qty: "1.00000000", min_notional: "1.00000000" },
+      { symbol: "TRXUSDT", bid: "0.24000000", ask: "0.24020000", spread: "0.00020000", step_size: "0.10000000", min_qty: "0.10000000", min_notional: "5.00000000" },
+      { symbol: "ADAUSDT", bid: "0.75000000", ask: "0.75050000", spread: "0.00050000", step_size: "0.10000000", min_qty: "0.10000000", min_notional: "5.00000000" },
+      { symbol: "LINKUSDT", bid: "18.50000000", ask: "18.52000000", spread: "0.02000000", step_size: "0.01000000", min_qty: "0.01000000", min_notional: "5.00000000" },
+      { symbol: "LTCUSDT", bid: "95.00000000", ask: "95.10000000", spread: "0.10000000", step_size: "0.00100000", min_qty: "0.00100000", min_notional: "5.00000000" },
+      { symbol: "AVAXUSDT", bid: "32.10000000", ask: "32.15000000", spread: "0.05000000", step_size: "0.01000000", min_qty: "0.01000000", min_notional: "5.00000000" },
+      { symbol: "NEARUSDT", bid: "4.80000000", ask: "4.80500000", spread: "0.00500000", step_size: "0.10000000", min_qty: "0.10000000", min_notional: "5.00000000" },
+      { symbol: "PEPEUSDT", bid: "0.01000000", ask: "0.02000000", spread: "0.01000000", step_size: "1.00000000", min_qty: "1.00000000", min_notional: "1.00000000" },
+    ].map((row) => ({
+      ...row,
+      received_at: "2026-10-23T12:00:00.000Z",
+      tradeable: true,
+      fee_rate: "0.00100000",
+    }));
+
+    await page.route("**/api/markets", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(twelvePlusUnknown),
+      });
+    });
+
+    await page.route("**/api/orders", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      const payload = JSON.parse(route.request().postData() ?? "{}") as {
+        symbol: string;
+        side: "BUY" | "SELL";
+        quantity: string;
+      };
+      const fillPrice = payload.side === "BUY" ? "0.15010000" : "0.15000000";
+      const fee = payload.side === "BUY" ? "0.01501000" : "0.01500000";
+      const cashAfter = payload.side === "BUY" ? "9984.97499000" : "9999.95999000";
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({
+          order_id: `o-doge-${payload.side.toLowerCase()}`,
+          trade_id: `t-doge-${payload.side.toLowerCase()}`,
+          symbol: payload.symbol,
+          side: payload.side,
+          fill_price: fillPrice,
+          quantity: payload.quantity,
+          fee,
+          cash_after: cashAfter,
+        }),
+      });
+    });
+
+    // 1) 12 sembol + bilinmeyen sembolün listelenmesi ve 375 px dar ekranda taşmama kontrolü
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /DOGE\/USDT/ })).toBeVisible();
+    await expect(page.getByRole("cell", { name: /NEAR\/USDT/ })).toBeVisible();
+    // Bilinmeyen sembolde ekran bozulmaz, adı yerine sembol kodu gösterilir
+    const pepeRow = page.locator(".market-table tbody tr", { hasText: "PEPE/USDT" });
+    await expect(pepeRow).toContainText("PEPEUSDT");
+
+    const mobileMetrics = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(mobileMetrics.scrollWidth).toBeLessThanOrEqual(mobileMetrics.innerWidth);
+
+    // 2) Arama kutusuyla DOGE'u bul, alım ve satım yap (önizleme + sonuç tutarlı)
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator("#market-search").fill("doge");
+    await expect(page.locator(".market-table-column .market-table tbody tr")).toHaveCount(1);
+    await page.locator(".market-table-column .market-table tbody tr", { hasText: "DOGE/USDT" }).click();
+    await expect(page.getByRole("heading", { name: "DOGE/USDT emri" })).toBeVisible();
+
+    await page.locator("#order-quantity").fill("100");
+    await expect(page.getByText("Komisyon: 0.0150 USDT")).toBeVisible();
+    await page.getByRole("button", { name: "Emri ver" }).click();
+    await expect(page.getByText(/Emir gerçekleşti: 100 DOGEUSDT @ 0\.15010 USDT/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Sat", exact: true }).click();
+    await page.locator("#order-quantity").fill("100");
+    await page.getByRole("button", { name: "Emri ver" }).click();
+    await expect(page.getByText(/Emir gerçekleşti: 100 DOGEUSDT @ 0\.15000 USDT/)).toBeVisible();
+
+    // 3) Portföy mum grafiği seçicisi /markets'ten dinamik 12+ sembolü yükler
+    await page.getByRole("link", { name: "Portföy", exact: true }).click();
+    await expect(page).toHaveURL(/\/portfolio$/);
+    const options = page.locator("select.select-input option");
+    await expect(options).toHaveCount(13);
+    await expect(page.locator("select.select-input")).toContainText("DOGE/USDT");
+    await expect(page.locator("select.select-input")).toContainText("NEAR/USDT");
+  });
 });

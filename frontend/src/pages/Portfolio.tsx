@@ -9,14 +9,28 @@ import {
   isDustPosition,
   signClass,
 } from "../utils/format";
+import { formatPair, getBaseAsset } from "../utils/symbols";
 
 /* ---------- Ayarlar ---------- */
 const API_BASE = "/api";
-const DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"];
 
 type MarketSymbol = { symbol: string; step_size?: string | null };
 
-const COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#65a30d", "#475569"];
+const COLORS = [
+  "#2563eb",
+  "#16a34a",
+  "#f59e0b",
+  "#dc2626",
+  "#7c3aed",
+  "#0891b2",
+  "#db2777",
+  "#65a30d",
+  "#ea580c",
+  "#0d9488",
+  "#4f46e5",
+  "#ca8a04",
+  "#475569",
+];
 
 const ERROR_MESSAGES: Record<string, string> = {
   NOT_AUTHENTICATED: "Oturumun kapanmış. Lütfen tekrar giriş yap.",
@@ -128,9 +142,9 @@ export default function Portfolio() {
   const [pfError, setPfError] = useState("");
   const [history, setHistory] = useState<EquityPoint[]>([]);
   const [histError, setHistError] = useState("");
-  const [symbols, setSymbols] = useState<string[]>(DEFAULT_SYMBOLS);
+  const [symbols, setSymbols] = useState<string[]>([]);
   const [stepSizes, setStepSizes] = useState<Record<string, string>>({});
-  const [symbol, setSymbol] = useState("BTCUSDT");
+  const [symbol, setSymbol] = useState("");
   const [candleError, setCandleError] = useState("");
   const chartRef = useRef<HTMLDivElement>(null);
   const equityChartRef = useRef<HTMLDivElement>(null);
@@ -141,7 +155,9 @@ export default function Portfolio() {
     apiGet<MarketSymbol[]>("/markets")
       .then((rows) => {
         if (alive && Array.isArray(rows) && rows.length > 0) {
-          setSymbols(rows.map((r) => r.symbol));
+          const nextSymbols = rows.map((r) => r.symbol);
+          setSymbols(nextSymbols);
+          setSymbol((prev) => (prev && nextSymbols.includes(prev) ? prev : nextSymbols[0]));
           const steps: Record<string, string> = {};
           for (const r of rows) {
             if (r.step_size) steps[r.symbol] = r.step_size;
@@ -150,7 +166,7 @@ export default function Portfolio() {
         }
       })
       .catch(() => {
-        /* hata durumunda 5 varsayılan sembol kalır */
+        /* /markets alınamazsa seçici boş kalır */
       });
     return () => {
       alive = false;
@@ -255,7 +271,7 @@ export default function Portfolio() {
   // Mum grafiği: coin değişince yeniden kurulur
   useEffect(() => {
     const el = chartRef.current;
-    if (!el) return;
+    if (!el || !symbol) return;
     setCandleError("");
 
     const chart = createChart(el, {
@@ -330,7 +346,7 @@ export default function Portfolio() {
     if (!pf) return [];
     const rows = [
       { name: "Nakit (USDT)", value: Number(pf.cash) },
-      ...openPositions.map((p) => ({ name: p.symbol.replace("USDT", ""), value: Number(p.market_value) })),
+      ...openPositions.map((p) => ({ name: getBaseAsset(p.symbol), value: Number(p.market_value) })),
     ].filter((r) => r.value > 0);
 
     const total = rows.reduce((acc, r) => acc + r.value, 0);
@@ -416,7 +432,7 @@ export default function Portfolio() {
                 {openPositions.map((p) => (
                   <tr key={p.symbol}>
                     <td>
-                      <strong>{p.symbol.replace("USDT", "/USDT")}</strong>
+                      <strong>{formatPair(p.symbol)}</strong>
                       {isDustPosition(p.quantity, stepSizes[p.symbol]) && (
                         <span
                           title={
@@ -457,7 +473,7 @@ export default function Portfolio() {
               <ul style={{ margin: 0 }}>
                 {dustPositions.map((p) => (
                   <li key={p.symbol}>
-                    {p.symbol.replace("USDT", "")}: {qty(p.quantity)} (≈ {money(p.market_value, 4)} USDT)
+                    {getBaseAsset(p.symbol)}: {qty(p.quantity)} (≈ {money(p.market_value, 4)} USDT)
                   </li>
                 ))}
               </ul>
@@ -532,10 +548,15 @@ export default function Portfolio() {
       <div style={cardStyle}>
         <h3 style={{ marginTop: 0, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span>{en ? "Candlestick Chart" : "Mum grafiği"}</span>{" "}
-          <select className="select-input" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
+          <select
+            className="select-input"
+            value={symbol}
+            onChange={(e) => setSymbol(e.target.value)}
+            disabled={symbols.length === 0}
+          >
             {symbols.map((s) => (
               <option key={s} value={s}>
-                {s.replace("USDT", "/USDT")}
+                {formatPair(s)}
               </option>
             ))}
           </select>
