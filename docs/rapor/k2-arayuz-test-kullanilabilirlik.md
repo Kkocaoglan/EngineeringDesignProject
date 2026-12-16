@@ -40,7 +40,7 @@ Arayüzde para, miktar, spread, komisyon ve bakiye hesaplarında JavaScript `Num
   - **Limit ve Stop-zarar emirleri:** `Market.tsx` içinde `Piyasa | Limit | Stop-zarar` sekmeleri (`STOP` yalnızca `Sat` yönünde), ayrılmış bakiye uyarısı (`calcReservedCash`), `Açık emirlerim` tablosu ve tek tık iptal.
   - **Fiyat alarmları:** Coin satırlarındaki zil butonundan açılan `AlertModal.tsx`, `Alarmlarım` listesi ve `LiveNotifications.tsx` ile köşede canlı bildirim (toast + izin varsa tarayıcı bildirimi).
   - **Sanal cüzdan:** `Navbar`'dan açılan `WalletModal.tsx` (`Simülasyon — gerçek para değildir.` uyarısı ile idempotent yatır/çek), `History.tsx` içinde `Para hareketleri` sekmesi ve `Portfolio.tsx` içinde `Yatırılan (USDT)` (`net_deposits`) kartı.
-- **Grafikler:** `Portfolio.tsx` içinde `lightweight-charts` ile portföy değer eğrisi (`1g / 7g / 30g`) ve 5 coin için mum grafiği sunulur; TradingView Apache 2.0 atfı görünürdür (#59).
+- **Grafikler:** `Portfolio.tsx` içinde `lightweight-charts` ile portföy değer eğrisi (`1g / 7g / 30g`) ve `/api/markets` üzerinden dinamik doldurulan 12 coin için mum grafiği sunulur; TradingView Apache 2.0 atfı görünürdür (#59, #157).
 
 ## 4. Duyarlı tasarım (375 px) ve otomatik doğrulama (`TH5`)
 

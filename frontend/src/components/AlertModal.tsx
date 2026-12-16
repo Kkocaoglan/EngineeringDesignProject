@@ -3,6 +3,7 @@ import { ApiError, api, type PriceAlert } from "../api/client";
 import { useLanguage } from "../context/languageContextDef";
 import { formatPrice, validatePriceInput } from "../utils/format";
 import { digitsOf } from "../utils/orderPreview";
+import { formatPair } from "../utils/symbols";
 
 type AlertModalProps = {
   symbol: string;
@@ -27,7 +28,7 @@ export const AlertModal: FC<AlertModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const pair = symbol.replace("USDT", "/USDT");
+  const pair = formatPair(symbol);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

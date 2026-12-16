@@ -278,6 +278,40 @@ select {
 }
 
 /* ---------- Tablolar ---------- */
+.market-table-column {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.market-search-bar {
+  display: flex;
+  width: 100%;
+}
+
+.market-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.market-search-input::placeholder {
+  color: var(--text-secondary);
+}
+
+.market-search-input:focus {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+}
+
 .market-table-wrapper {
   width: 100%;
   max-width: 100%;
