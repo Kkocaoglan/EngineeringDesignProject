@@ -55,6 +55,32 @@ export function floorToStep(v: Decimal, step: Decimal): Decimal {
   return v.div(step).floor().mul(step);
 }
 
+/**
+ * Backend `money.quantity_for_quote` ile birebir uyumlu:
+ * `notional + fee <= quoteAmount` olacak en büyük step-katı miktarı döner.
+ */
+export function quantityForQuote(
+  quoteAmount: Decimal,
+  price: Decimal,
+  feeRate: Decimal,
+  step: Decimal
+): Decimal {
+  if (quoteAmount.lte(0) || price.lte(0) || step.lte(0) || feeRate.lt(0)) {
+    return new Decimal(0);
+  }
+  const raw = quoteAmount.div(price.mul(feeRate.plus(1)));
+  let q = floorToStep(raw, step);
+  while (q.gt(0)) {
+    const notional = q.mul(price);
+    const fee = notional.mul(feeRate);
+    if (notional.plus(fee).lte(quoteAmount)) {
+      break;
+    }
+    q = q.minus(step);
+  }
+  return q.gt(0) ? q : new Decimal(0);
+}
+
 export type OrderType = "MARKET" | "LIMIT" | "STOP";
 
 export type ExchangeRules = {
@@ -159,19 +185,145 @@ export function calcPreview(
   }
 }
 
+/**
+ * Tutar (USDT) ile MARKET BUY önizlemesi (#161).
+ * Gerçekleşen toplam (`notional + fee`) girilen `quoteAmount` değerini asla aşmaz.
+ */
+export function calcQuoteAmountPreview(
+  price: string,
+  quoteAmountRaw: string,
+  rules: ExchangeRules,
+  cash: string | null
+): OrderPreview | null {
+  if (!rules.stepSize || !rules.feeRate) return null;
+  const trimmed = quoteAmountRaw.trim();
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) return null;
+  const [intPart, fracPart = ""] = trimmed.split(".");
+  if (intPart.replace(/^0+/, "").length > 12 || fracPart.length > 8) return null;
+  try {
+    const p = new Decimal(price);
+    const quoteAmount = new Decimal(trimmed);
+    const step = new Decimal(rules.stepSize);
+    const rate = new Decimal(rules.feeRate);
+    const minQty = rules.minQty ? new Decimal(rules.minQty) : null;
+    const minNotional = rules.minNotional ? new Decimal(rules.minNotional) : null;
+    if (
+      !p.isFinite() ||
+      !quoteAmount.isFinite() ||
+      !step.isFinite() ||
+      !rate.isFinite() ||
+      p.lte(0) ||
+      quoteAmount.lte(0) ||
+      step.lte(0) ||
+      rate.lt(0) ||
+      (minQty !== null && (!minQty.isFinite() || minQty.lt(0))) ||
+      (minNotional !== null && (!minNotional.isFinite() || minNotional.lt(0)))
+    ) {
+      return null;
+    }
+
+    const qty = quantityForQuote(quoteAmount, p, rate, step);
+    const notional = p.mul(qty);
+    const fee = notional.mul(rate);
+    const total = notional.plus(fee);
+
+    let remaining: Decimal | null = null;
+    let maxQty: Decimal | null = null;
+    let insufficient = false;
+    if (cash !== null) {
+      const balance = new Decimal(cash);
+      remaining = balance.minus(total);
+      maxQty = quantityForQuote(balance, p, rate, step);
+      insufficient = quoteAmount.gt(balance) || total.gt(balance);
+    }
+
+    const tooSmall = qty.lte(0);
+    const belowMinQty = !tooSmall && minQty !== null && qty.lt(minQty);
+    const belowMinNotional = !tooSmall && minNotional !== null && notional.lt(minNotional);
+
+    return {
+      qty,
+      notional,
+      tooSmall,
+      belowMinQty,
+      belowMinNotional,
+      minQty,
+      minNotional,
+      rounded: false,
+      fee,
+      total,
+      remaining,
+      maxQty,
+      insufficient,
+      dec: step.decimalPlaces(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export type PercentCalcInput = {
+  mode: "QUANTITY" | "QUOTE_AMOUNT";
+  side: "BUY" | "SELL";
+  percent: 25 | 50 | 75 | 100;
+  price: string | null;
+  stepSize: string | null | undefined;
+  feeRate: string | null | undefined;
+  cash: string | null;
+  availablePosition: string | null;
+};
+
+/** %25 / %50 / %75 / %100 butonları için üst sınırı aşmayan kesin girdi değeri üretir (#161). */
+export function calcPercentInputValue(input: PercentCalcInput): string | null {
+  try {
+    const ratio = new Decimal(input.percent).div(100);
+    if (input.mode === "QUOTE_AMOUNT") {
+      if (input.side !== "BUY" || input.cash === null) return null;
+      const balance = new Decimal(input.cash);
+      if (!balance.isFinite() || balance.lte(0)) return null;
+      const amt = balance.mul(ratio).toDecimalPlaces(2, Decimal.ROUND_DOWN);
+      return amt.gt(0) ? amt.toFixed(2) : null;
+    }
+
+    if (!input.stepSize) return null;
+    const step = new Decimal(input.stepSize);
+    if (!step.isFinite() || step.lte(0)) return null;
+
+    if (input.side === "BUY") {
+      if (input.cash === null || input.price === null || !input.feeRate) return null;
+      const balance = new Decimal(input.cash);
+      const p = new Decimal(input.price);
+      const rate = new Decimal(input.feeRate);
+      if (!balance.isFinite() || balance.lte(0) || !p.isFinite() || p.lte(0)) return null;
+      const budget = balance.mul(ratio);
+      const qty = quantityForQuote(budget, p, rate, step);
+      return qty.gt(0) ? qty.toFixed(step.decimalPlaces()) : null;
+    }
+
+    if (input.availablePosition === null) return null;
+    const pos = new Decimal(input.availablePosition);
+    if (!pos.isFinite() || pos.lte(0)) return null;
+    const qty = floorToStep(pos.mul(ratio), step);
+    return qty.gt(0) ? qty.toFixed(step.decimalPlaces()) : null;
+  } catch {
+    return null;
+  }
+}
+
 export type OrderPayloadInput = {
   symbol: string;
   side: "BUY" | "SELL";
   type: OrderType;
-  quantity: string;
+  quantity?: string | null;
+  quoteAmount?: string | null;
   expectedPrice?: string | null;
   limitPrice?: string | null;
   stopPrice?: string | null;
 };
 
 /**
- * Sözleşme (#122) uyumlu POST /orders gövdesini oluşturur.
- * MARKET emirlerinde type göndermeden mevcut davranış korunur.
+ * Sözleşme (#122, #159) uyumlu POST /orders gövdesini oluşturur.
+ * MARKET BUY + quoteAmount durumunda `quantity` gönderilmez, `quote_amount` gönderilir.
  */
 export function buildOrderPayload(input: OrderPayloadInput): Record<string, string> {
   if (input.type === "LIMIT") {
@@ -179,7 +331,7 @@ export function buildOrderPayload(input: OrderPayloadInput): Record<string, stri
       symbol: input.symbol,
       side: input.side,
       type: "LIMIT",
-      quantity: input.quantity,
+      quantity: input.quantity ?? "",
       limit_price: input.limitPrice ?? "",
     };
   }
@@ -188,14 +340,22 @@ export function buildOrderPayload(input: OrderPayloadInput): Record<string, stri
       symbol: input.symbol,
       side: "SELL",
       type: "STOP",
-      quantity: input.quantity,
+      quantity: input.quantity ?? "",
       stop_price: input.stopPrice ?? "",
+    };
+  }
+  if (input.side === "BUY" && input.quoteAmount) {
+    return {
+      symbol: input.symbol,
+      side: "BUY",
+      quote_amount: input.quoteAmount,
+      expected_price: input.expectedPrice ?? "",
     };
   }
   return {
     symbol: input.symbol,
     side: input.side,
-    quantity: input.quantity,
+    quantity: input.quantity ?? "",
     expected_price: input.expectedPrice ?? "",
   };
 }
