@@ -51,13 +51,23 @@ export function getOrderErrorMessage(
   return ORDER_ERROR_MESSAGES[code] ?? "Emir reddedildi.";
 }
 
+/** Backend `money.q8` ile uyumlu: 8 ondalık, ROUND_HALF_EVEN (bankacı yuvarlaması). */
+export function q8(value: Decimal): Decimal {
+  return value.toDecimalPlaces(8, Decimal.ROUND_HALF_EVEN);
+}
+
+/** Backend `money.mul` ile uyumlu: a × b, 8 ondalığa yuvarlanmış. */
+export function mul8(a: Decimal, b: Decimal): Decimal {
+  return q8(a.mul(b));
+}
+
 export function floorToStep(v: Decimal, step: Decimal): Decimal {
   return v.div(step).floor().mul(step);
 }
 
 /**
  * Backend `money.quantity_for_quote` ile birebir uyumlu:
- * `notional + fee <= quoteAmount` olacak en büyük step-katı miktarı döner.
+ * `mul8(q, price) + mul8(notional, feeRate) <= quoteAmount` olacak en büyük step-katı miktarı döner.
  */
 export function quantityForQuote(
   quoteAmount: Decimal,
@@ -69,14 +79,14 @@ export function quantityForQuote(
     return new Decimal(0);
   }
   const raw = quoteAmount.div(price.mul(feeRate.plus(1)));
-  let q = floorToStep(raw, step);
+  let q = q8(floorToStep(raw, step));
   while (q.gt(0)) {
-    const notional = q.mul(price);
-    const fee = notional.mul(feeRate);
+    const notional = mul8(q, price);
+    const fee = mul8(notional, feeRate);
     if (notional.plus(fee).lte(quoteAmount)) {
       break;
     }
-    q = q.minus(step);
+    q = q8(q.minus(step));
   }
   return q.gt(0) ? q : new Decimal(0);
 }
@@ -223,8 +233,8 @@ export function calcQuoteAmountPreview(
     }
 
     const qty = quantityForQuote(quoteAmount, p, rate, step);
-    const notional = p.mul(qty);
-    const fee = notional.mul(rate);
+    const notional = mul8(qty, p);
+    const fee = mul8(notional, rate);
     const total = notional.plus(fee);
 
     let remaining: Decimal | null = null;

@@ -9,6 +9,9 @@ import {
   floorToStep,
   formatOrderSuccess,
   getOrderErrorMessage,
+  mul8,
+  q8,
+  quantityForQuote,
   type ExchangeRules,
 } from "./orderPreview";
 
@@ -278,6 +281,23 @@ describe("tutar (USDT) ile alım ve %25/50/75/100 butonları (#161)", () => {
     expect(p!.belowMinNotional).toBe(false);
     expect(p!.insufficient).toBe(false);
     expect(p!.qty.toFixed(5)).toBe("0.00099");
+  });
+
+  it("quantityForQuote backend money.mul (8 ondalık ROUND_HALF_EVEN) sınırında 1e-8 taşma üretmez (#161)", () => {
+    // q = 0.0001, price = 10000.14995, feeRate = 0.001:
+    // yuvarlamasız notional+fee = 1.001015009995 <= 1.00101501,
+    // ancak backend mul() (q8 ROUND_HALF_EVEN) ile notional = 1.00001500, fee = 0.00100002 -> toplam 1.00101502 > 1.00101501.
+    const price = new Decimal("10000.14995");
+    const feeRate = new Decimal("0.001");
+    const step = new Decimal("0.00001");
+    const quoteAmount = new Decimal("1.00101501");
+
+    const q = quantityForQuote(quoteAmount, price, feeRate, step);
+    expect(q.toFixed(5)).toBe("0.00009");
+    const notional = mul8(q, price);
+    const fee = mul8(notional, feeRate);
+    expect(notional.plus(fee).lte(quoteAmount)).toBe(true);
+    expect(q8(new Decimal("1.000014995")).toFixed(8)).toBe("1.00001500");
   });
 
   it("calcQuoteAmountPreview min_notional altı ve bakiye aşımını yakalar", () => {
