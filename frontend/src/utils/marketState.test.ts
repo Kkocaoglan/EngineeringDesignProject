@@ -95,6 +95,41 @@ describe("mergeMarketRows (#68)", () => {
     expect(merged[0].bid).toBe("100500.00");
     expect(merged[0].tradeable).toBe(true);
   });
+
+  it("SSE kaydı daha yeniyken bile /markets satırındaki step_size/min_notional/fee_rate korunur (#73)", () => {
+    const prev: CoinRow[] = [
+      {
+        symbol: "BTCUSDT",
+        bid: "100500.00",
+        ask: "100510.00",
+        spread: "10.00",
+        received_at: tsNewer,
+        tradeable: false,
+        dir: "up",
+        tick: 1,
+      },
+    ];
+    const rows: MarketRow[] = [
+      {
+        symbol: "BTCUSDT",
+        bid: "100000.00",
+        ask: "100010.00",
+        spread: "10.00",
+        received_at: tsSame,
+        tradeable: true,
+        step_size: "0.00001000",
+        min_qty: "0.00001000",
+        min_notional: "5.00000000",
+        fee_rate: "0.00100000",
+      },
+    ];
+
+    const merged = mergeMarketRows(rows, prev);
+    expect(merged[0].bid).toBe("100500.00");
+    expect(merged[0].step_size).toBe("0.00001000");
+    expect(merged[0].min_notional).toBe("5.00000000");
+    expect(merged[0].fee_rate).toBe("0.00100000");
+  });
 });
 
 describe("applyQuoteUpdates (#138)", () => {
