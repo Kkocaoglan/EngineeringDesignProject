@@ -88,7 +88,20 @@ select {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 220px;
+  max-width: 170px;
+}
+
+@media (min-width: 1200px) {
+  .navbar-inner {
+    max-width: 1360px;
+    flex-wrap: nowrap;
+  }
+
+  .navbar-group,
+  .navbar-actions,
+  .navbar-user-pill {
+    flex-wrap: nowrap;
+  }
 }
 
 /* ---------- Giriş & Kayıt ---------- */
@@ -584,7 +597,7 @@ select {
 
 .order-submit-btn:disabled {
   background: #293548;
-  color: #64748b;
+  color: #94a3b8;
   cursor: not-allowed;
 }
 
@@ -898,6 +911,40 @@ select {
   color: #fbbf24;
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+}
+
+.num-col {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-empty-cell {
+  text-align: center;
+  padding: 28px 16px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.side-badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.side-badge-buy {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.side-badge-sell {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
 }
 
 .modal-backdrop {
@@ -920,6 +967,32 @@ select {
   padding: 22px;
   color: var(--text-primary);
   box-shadow: 0 24px 54px rgba(0, 0, 0, 0.55);
+}
+
+.modal-card input,
+.modal-card select {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-card-alt);
+  color: var(--text-primary);
+  font-size: 15px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.modal-card input::placeholder {
+  color: var(--text-secondary);
+}
+
+.modal-card input:focus,
+.modal-card select:focus {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22);
 }
 
 .modal-header {
@@ -1064,13 +1137,18 @@ select {
 
 .toast-container {
   position: fixed;
+  top: 76px;
   right: 16px;
-  bottom: 16px;
   z-index: 1200;
   display: flex;
   flex-direction: column;
   gap: 10px;
   max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.toast-card {
+  pointer-events: auto;
 }
 
 .toast-card {

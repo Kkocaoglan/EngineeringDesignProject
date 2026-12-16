@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import Decimal from "decimal.js";
 import { ApiError as ClientApiError, api, type TransferItem } from "../api/client";
 import { useLanguage } from "../context/languageContextDef";
-import { calcTradeTotal, formatMoney } from "../utils/format";
+import { calcTradeTotal, formatMoney, formatQty } from "../utils/format";
+import { digitsOf } from "../utils/orderPreview";
+import { formatPair } from "../utils/symbols";
 
 const API_BASE = "/api";
 const PAGE_LIMIT = 50;
@@ -191,29 +192,31 @@ export default function TradeHistory() {
                   <th>{en ? "Date" : "Tarih"}</th>
                   <th>Coin</th>
                   <th>{en ? "Side" : "Yön"}</th>
-                  <th>{en ? "Quantity" : "Miktar"}</th>
-                  <th>{en ? "Price (USDT)" : "Fiyat (USDT)"}</th>
-                  <th>{en ? "Fee (USDT)" : "Komisyon (USDT)"}</th>
-                  <th>{en ? "Total (USDT)" : "Toplam (USDT)"}</th>
+                  <th className="num-col">{en ? "Quantity" : "Miktar"}</th>
+                  <th className="num-col">{en ? "Price (USDT)" : "Fiyat (USDT)"}</th>
+                  <th className="num-col">{en ? "Fee (USDT)" : "Komisyon (USDT)"}</th>
+                  <th className="num-col">{en ? "Total (USDT)" : "Toplam (USDT)"}</th>
                 </tr>
               </thead>
               <tbody>
                 {trades.map((t) => (
                   <tr key={t.id}>
                     <td>{formatDate(t.created_at)}</td>
-                    <td><strong>{t.symbol.replace("USDT", "/USDT")}</strong></td>
-                    <td className={t.side === "BUY" ? "price-up" : "price-down"}>
-                      {t.side === "BUY" ? (en ? "Buy" : "Alış") : en ? "Sell" : "Satış"}
+                    <td><strong>{formatPair(t.symbol)}</strong></td>
+                    <td>
+                      <span className={`side-badge ${t.side === "BUY" ? "side-badge-buy" : "side-badge-sell"}`}>
+                        {t.side === "BUY" ? (en ? "Buy" : "Alış") : en ? "Sell" : "Satış"}
+                      </span>
                     </td>
-                    <td>{safe(() => new Decimal(t.quantity).toString(), t.quantity)}</td>
-                    <td>{safe(() => new Decimal(t.price).toFixed(2), t.price)}</td>
-                    <td>{safe(() => new Decimal(t.fee).toFixed(4), t.fee)}</td>
-                    <td>{safe(() => totalOf(t).toFixed(2), t.notional)}</td>
+                    <td className="num-col">{formatQty(t.quantity)}</td>
+                    <td className="num-col">{formatMoney(t.price, digitsOf(t.symbol))}</td>
+                    <td className="num-col">{formatMoney(t.fee, 4)}</td>
+                    <td className="num-col">{safe(() => formatMoney(totalOf(t).toFixed(), 2), formatMoney(t.notional, 2))}</td>
                   </tr>
                 ))}
                 {!loading && !error && trades.length === 0 && (
                   <tr>
-                    <td colSpan={7}>{en ? "No trades yet." : "Henüz işlem yok."}</td>
+                    <td colSpan={7} className="table-empty-cell">{en ? "No trades yet." : "Henüz işlem yok."}</td>
                   </tr>
                 )}
               </tbody>
@@ -254,28 +257,30 @@ export default function TradeHistory() {
                 <tr>
                   <th>{en ? "Date" : "Tarih"}</th>
                   <th>{en ? "Type" : "Tür"}</th>
-                  <th>{en ? "Amount (USDT)" : "Tutar (USDT)"}</th>
+                  <th className="num-col">{en ? "Amount (USDT)" : "Tutar (USDT)"}</th>
                 </tr>
               </thead>
               <tbody>
                 {transfers.map((tr) => (
                   <tr key={tr.entry_id}>
                     <td>{formatDate(tr.created_at)}</td>
-                    <td className={tr.kind === "DEPOSIT" ? "price-up" : "price-down"}>
-                      {tr.kind === "DEPOSIT"
-                        ? en
-                          ? "Deposit"
-                          : "Yatırma"
-                        : en
-                          ? "Withdraw"
-                          : "Çekme"}
+                    <td>
+                      <span className={`side-badge ${tr.kind === "DEPOSIT" ? "side-badge-buy" : "side-badge-sell"}`}>
+                        {tr.kind === "DEPOSIT"
+                          ? en
+                            ? "Deposit"
+                            : "Yatırma"
+                          : en
+                            ? "Withdraw"
+                            : "Çekme"}
+                      </span>
                     </td>
-                    <td>{formatMoney(tr.amount)}</td>
+                    <td className="num-col">{formatMoney(tr.amount)}</td>
                   </tr>
                 ))}
                 {!transfersLoading && !transfersError && transfers.length === 0 && (
                   <tr>
-                    <td colSpan={3}>
+                    <td colSpan={3} className="table-empty-cell">
                       {en ? "No cash transfers yet." : "Henüz para hareketi yok."}
                     </td>
                   </tr>

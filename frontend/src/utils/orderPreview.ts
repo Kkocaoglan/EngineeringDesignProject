@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import { formatMoney, formatQty } from "./format";
 
 // Fiyatın ekranda kaç basamakla gösterileceği (Binance tickSize ile uyumlu; varsayılan 2)
 export const PRICE_DIGITS: Record<string, number> = {
@@ -19,7 +20,7 @@ export const ORDER_ERROR_MESSAGES: Record<string, string> = {
   INSUFFICIENT_FUNDS: "Yetersiz bakiye.",
   INSUFFICIENT_POSITION: "Elinde bu kadar coin yok.",
   FILTER_VIOLATION: "Miktar veya tutar borsa kurallarına uymuyor.",
-  DEPTH_EXCEEDED: "Bu fiyattan bu kadar miktar alınamıyor, daha az dene.",
+  DEPTH_EXCEEDED: "Bu fiyattan bu kadar miktar işlenemiyor, daha az dene.",
   QUOTE_STALE: "Canlı fiyat alınamıyor, emirler geçici olarak kapalı.",
   PRICE_MOVED: "Fiyat değişti. Önizlemeyi kontrol edip tekrar dene.",
   IDEMPOTENCY_KEY_REUSED: "Bu emir zaten gönderildi.",
@@ -33,9 +34,19 @@ export const ORDER_ERROR_MESSAGES: Record<string, string> = {
   VALIDATION_ERROR: "Girilen değer geçersiz.",
 };
 
-export function getOrderErrorMessage(code: string, serverMessage?: string | null): string {
+export function getOrderErrorMessage(
+  code: string,
+  serverMessage?: string | null,
+  side?: "BUY" | "SELL"
+): string {
   if (typeof serverMessage === "string" && serverMessage.trim() !== "") {
     return serverMessage.trim();
+  }
+  if (code === "DEPTH_EXCEEDED" && side === "SELL") {
+    return "Bu fiyattan bu kadar miktar satılamıyor, daha az dene.";
+  }
+  if (code === "DEPTH_EXCEEDED" && side === "BUY") {
+    return "Bu fiyattan bu kadar miktar alınamıyor, daha az dene.";
   }
   return ORDER_ERROR_MESSAGES[code] ?? "Emir reddedildi.";
 }
@@ -75,7 +86,8 @@ export function calcPreview(
   price: string,
   quantity: string,
   rules: ExchangeRules,
-  cash: string | null
+  cash: string | null,
+  availablePosition: string | null = null
 ): OrderPreview | null {
   if (!rules.stepSize || !rules.feeRate) return null;
   try {
@@ -105,7 +117,7 @@ export function calcPreview(
     const fee = notional.mul(rate);
     const total = side === "BUY" ? notional.plus(fee) : notional.minus(fee);
 
-    // Bakiye kontrolü sadece alışta (satışta backend kontrol ediyor)
+    // Bakiye kontrolü: alışta USDT nakit, satışta kullanılabilir coin miktarı (#160)
     let remaining: Decimal | null = null;
     let maxQty: Decimal | null = null;
     let insufficient = false;
@@ -114,6 +126,12 @@ export function calcPreview(
       remaining = balance.minus(total);
       maxQty = floorToStep(balance.div(p.mul(rate.plus(1))), step);
       insufficient = total.gt(balance);
+    } else if (side === "SELL" && availablePosition !== null) {
+      const pos = new Decimal(availablePosition);
+      if (pos.isFinite() && pos.gte(0)) {
+        maxQty = floorToStep(pos, step);
+        insufficient = qty.gt(pos);
+      }
     }
 
     const tooSmall = qty.lte(0);
@@ -203,10 +221,10 @@ export function formatOrderSuccess(d: OrderOk): string {
     if (d.status === "OPEN") {
       const label = d.type === "STOP" ? "Stop-zarar emri" : "Limit emri";
       const targetPrice = d.type === "STOP" ? d.stop_price : d.limit_price;
-      const priceText = targetPrice ? ` @ ${new Decimal(targetPrice).toFixed(priceDigits)} USDT` : "";
-      return `${label} oluşturuldu: ${new Decimal(d.quantity).toFixed()} ${d.symbol}${priceText}`;
+      const priceText = targetPrice ? ` @ ${formatMoney(targetPrice, priceDigits)} USDT` : "";
+      return `${label} oluşturuldu: ${formatQty(d.quantity)} ${d.symbol}${priceText}`;
     }
-    return `Emir gerçekleşti: ${new Decimal(d.quantity).toFixed()} ${d.symbol} @ ${new Decimal(d.fill_price ?? "0").toFixed(priceDigits)} USDT · komisyon ${new Decimal(d.fee ?? "0").toFixed()} USDT · kalan bakiye ${new Decimal(d.cash_after ?? "0").toFixed(2)} USDT`;
+    return `Emir gerçekleşti: ${formatQty(d.quantity)} ${d.symbol} @ ${formatMoney(d.fill_price ?? "0", priceDigits)} USDT · komisyon ${formatQty(d.fee ?? "0")} USDT · kalan bakiye ${formatMoney(d.cash_after ?? "0", 2)} USDT`;
   } catch {
     return d.status === "OPEN" ? "Açık emir oluşturuldu." : "Emir gerçekleşti.";
   }

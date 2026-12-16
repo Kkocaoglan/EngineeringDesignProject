@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  calcAvailableSellQty,
   calcReservedCash,
   calcTradeTotal,
   formatMoney,
@@ -17,8 +18,10 @@ describe("formatMoney (para biçimlendirme)", () => {
     expect(formatMoney("1234567.891")).toBe("1,234,567.89");
   });
 
-  it("negatif tutarları ve özel ondalık basamak sayısını doğru biçimlendirir", () => {
+  it("negatif tutarları, -0.00 normalizasyonunu ve özel ondalık basamağı doğru biçimlendirir (#160)", () => {
     expect(formatMoney("-1250.5")).toBe("-1,250.50");
+    expect(formatMoney("-0.0001", 2)).toBe("0.00");
+    expect(formatMoney("-0", 2)).toBe("0.00");
     expect(formatMoney("0.12345", 4)).toBe("0.1235");
   });
 
@@ -33,11 +36,22 @@ describe("formatQty ve formatPrice", () => {
     expect(formatQty("1.50000000")).toBe("1.5");
   });
 
-  it("fiyat null ise tire, geçersiz metinde ham değer, dolu ise istenen basamakla string döner", () => {
+  it("fiyat null ise tire, geçersiz metinde ham değer, dolu ise merkezi biçimleyiciyle döner (#160)", () => {
     expect(formatPrice(null)).toBe("—");
     expect(formatPrice("gecersiz")).toBe("gecersiz");
     expect(formatPrice("0.51234", 4)).toBe("0.5123");
-    expect(formatPrice("100010", 2)).toBe("100010.00");
+    expect(formatPrice("100010", 2)).toBe("100,010.00");
+    expect(formatQty("-0.000")).toBe("0");
+  });
+
+  it("calcAvailableSellQty eldeki miktardan açık satış emirlerini düşer ve 0 altına inmez (#160)", () => {
+    const res = calcAvailableSellQty("1.5", ["0.25", "0.5"]);
+    expect(res.held.toFixed()).toBe("1.5");
+    expect(res.reserved.toFixed()).toBe("0.75");
+    expect(res.available.toFixed()).toBe("0.75");
+
+    const clamped = calcAvailableSellQty("0.5", ["0.8"]);
+    expect(clamped.available.toFixed()).toBe("0");
   });
 });
 

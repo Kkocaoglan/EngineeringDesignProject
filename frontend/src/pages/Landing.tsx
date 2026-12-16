@@ -49,7 +49,7 @@ export default function Landing() {
           </p>
         ) : (
           <p className="landing-subtitle">
-            Gerçek zamanlı kripto borsa fiyatlarıyla <strong>10.000 USDT</strong> sanal bakiye
+            Gerçek zamanlı kripto borsa fiyatlarıyla <strong>10,000 USDT</strong> sanal bakiye
             üzerinden alım-satım yapın. Gerçek para riske atmadan portföyünüzü yönetin,
             mum grafiklerini inceleyin ve işlem geçmişinizi takip edin.
           </p>

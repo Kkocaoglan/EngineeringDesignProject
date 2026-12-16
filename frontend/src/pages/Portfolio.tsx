@@ -9,6 +9,7 @@ import {
   isDustPosition,
   signClass,
 } from "../utils/format";
+import { digitsOf } from "../utils/orderPreview";
 import { formatPair, getBaseAsset } from "../utils/symbols";
 
 /* ---------- Ayarlar ---------- */
@@ -229,7 +230,7 @@ export default function Portfolio() {
     const chart = createChart(el, {
       width: el.clientWidth,
       height: 260,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#64748b" },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#94a3b8" },
       grid: {
         vertLines: { color: "rgba(148,163,184,0.2)" },
         horzLines: { color: "rgba(148,163,184,0.2)" },
@@ -277,7 +278,7 @@ export default function Portfolio() {
     const chart = createChart(el, {
       width: el.clientWidth,
       height: 320,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#64748b" },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#94a3b8" },
       grid: {
         vertLines: { color: "rgba(148,163,184,0.2)" },
         horzLines: { color: "rgba(148,163,184,0.2)" },
@@ -404,7 +405,7 @@ export default function Portfolio() {
           <div style={gridStyle}>
             {summary.map((c) => (
               <div key={c.label} style={cardStyle}>
-                <div style={{ fontSize: 13, color: "#64748b" }}>{c.label}</div>
+                <div style={{ fontSize: 13, color: "#94a3b8" }}>{c.label}</div>
                 <div
                   className={c.signed ? signClass(c.value) : ""}
                   style={{ fontSize: 22, fontWeight: 600, marginTop: 4 }}
@@ -422,10 +423,10 @@ export default function Portfolio() {
               <thead>
                 <tr>
                   <th>Coin</th>
-                  <th>{en ? "Quantity" : "Miktar"}</th>
-                  <th>{en ? "Avg. Cost (USDT)" : "Ort. maliyet (USDT)"}</th>
-                  <th>{en ? "Market Value (USDT)" : "Piyasa değeri (USDT)"}</th>
-                  <th>{en ? "Unrealized PnL (USDT)" : "Gerçekleşmemiş K/Z (USDT)"}</th>
+                  <th className="num-col">{en ? "Quantity" : "Miktar"}</th>
+                  <th className="num-col">{en ? "Avg. Cost (USDT)" : "Ort. maliyet (USDT)"}</th>
+                  <th className="num-col">{en ? "Market Value (USDT)" : "Piyasa değeri (USDT)"}</th>
+                  <th className="num-col">{en ? "Unrealized PnL (USDT)" : "Gerçekleşmemiş K/Z (USDT)"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -440,21 +441,21 @@ export default function Portfolio() {
                               ? "Below minimum exchange step size, cannot be sold."
                               : "Bu miktar borsanın minimum adımının altında, satılamaz."
                           }
-                          style={{ marginLeft: 8, color: "#b45309", fontSize: 12 }}
+                          style={{ marginLeft: 8, color: "#fbbf24", fontSize: 12 }}
                         >
                           {en ? "dust" : "kırıntı"}
                         </span>
                       )}
                     </td>
-                    <td>{qty(p.quantity)}</td>
-                    <td>{money(p.avg_cost)}</td>
-                    <td>{money(p.market_value)}</td>
-                    <td className={signClass(p.unrealized_pnl)}>{money(p.unrealized_pnl)}</td>
+                    <td className="num-col">{qty(p.quantity)}</td>
+                    <td className="num-col">{money(p.avg_cost, digitsOf(p.symbol))}</td>
+                    <td className="num-col">{money(p.market_value)}</td>
+                    <td className={`num-col ${signClass(p.unrealized_pnl)}`}>{money(p.unrealized_pnl)}</td>
                   </tr>
                 ))}
                 {openPositions.length === 0 && (
                   <tr>
-                    <td colSpan={5}>{en ? "No open positions yet." : "Henüz pozisyonun yok."}</td>
+                    <td colSpan={5} className="table-empty-cell">{en ? "No open positions yet." : "Henüz pozisyonun yok."}</td>
                   </tr>
                 )}
               </tbody>
@@ -523,7 +524,7 @@ export default function Portfolio() {
                     />
                     <span>{s.name}:</span>
                     <strong>{money(String(s.value))} USDT</strong>
-                    <span style={{ color: "#64748b" }}>(%{s.percent.toFixed(1)})</span>
+                    <span style={{ color: "#94a3b8" }}>(%{s.percent.toFixed(1)})</span>
                   </div>
                 ))}
               </div>

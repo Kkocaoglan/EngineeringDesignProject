@@ -1,7 +1,8 @@
+import Decimal from "decimal.js";
 import { useState, type FC } from "react";
 import { ApiError, api, type PriceAlert } from "../api/client";
 import { useLanguage } from "../context/languageContextDef";
-import { formatPrice, validatePriceInput } from "../utils/format";
+import { validatePriceInput } from "../utils/format";
 import { digitsOf } from "../utils/orderPreview";
 import { formatPair } from "../utils/symbols";
 
@@ -22,9 +23,14 @@ export const AlertModal: FC<AlertModalProps> = ({
   const en = lang === "en";
 
   const [direction, setDirection] = useState<"ABOVE" | "BELOW">("ABOVE");
-  const [price, setPrice] = useState(() =>
-    currentBid ? formatPrice(currentBid, digitsOf(symbol)) : ""
-  );
+  const [price, setPrice] = useState(() => {
+    if (!currentBid) return "";
+    try {
+      return new Decimal(currentBid).toFixed(digitsOf(symbol));
+    } catch {
+      return "";
+    }
+  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
