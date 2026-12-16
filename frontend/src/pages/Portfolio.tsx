@@ -18,19 +18,19 @@ const API_BASE = "/api";
 type MarketSymbol = { symbol: string; step_size?: string | null };
 
 const COLORS = [
-  "#E07E26",
-  "#C72D14",
-  "#8F1611",
-  "#F4A259",
-  "#EBEBEB",
-  "#B5411B",
-  "#690B0B",
-  "#D96B27",
-  "#C28B5B",
-  "#85452D",
-  "#5E1914",
-  "#8C7E78",
-  "#4A3C37",
+  "#F08726",
+  "#D93B16",
+  "#6D0B09",
+  "#FF9F43",
+  "#EFEFEF",
+  "#B84417",
+  "#8C1911",
+  "#E06E2B",
+  "#C78A5B",
+  "#7A3B27",
+  "#541410",
+  "#8E8784",
+  "#474240",
 ];
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -207,14 +207,14 @@ export default function Portfolio() {
     const chart = createChart(el, {
       width: el.clientWidth,
       height: 260,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#9C918C" },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#989390" },
       grid: {
-        vertLines: { color: "rgba(235, 235, 235, 0.06)" },
-        horzLines: { color: "rgba(235, 235, 235, 0.06)" },
+        vertLines: { color: "rgba(255, 255, 255, 0.055)" },
+        horzLines: { color: "rgba(255, 255, 255, 0.055)" },
       },
       crosshair: {
-        vertLine: { color: "rgba(224, 126, 38, 0.4)" },
-        horzLine: { color: "rgba(224, 126, 38, 0.4)" },
+        vertLine: { color: "rgba(240, 135, 38, 0.45)" },
+        horzLine: { color: "rgba(240, 135, 38, 0.45)" },
       },
       timeScale: {
         timeVisible: true,
@@ -227,9 +227,9 @@ export default function Portfolio() {
     });
 
     const lineSeries = chart.addAreaSeries({
-      lineColor: "#E07E26",
-      topColor: "rgba(224, 126, 38, 0.34)",
-      bottomColor: "rgba(105, 11, 11, 0.02)",
+      lineColor: "#F08726",
+      topColor: "rgba(240, 135, 38, 0.36)",
+      bottomColor: "rgba(109, 11, 9, 0.02)",
       lineWidth: 2,
     });
 
@@ -261,14 +261,14 @@ export default function Portfolio() {
     const chart = createChart(el, {
       width: el.clientWidth,
       height: 320,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#9C918C" },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#989390" },
       grid: {
-        vertLines: { color: "rgba(235, 235, 235, 0.06)" },
-        horzLines: { color: "rgba(235, 235, 235, 0.06)" },
+        vertLines: { color: "rgba(255, 255, 255, 0.055)" },
+        horzLines: { color: "rgba(255, 255, 255, 0.055)" },
       },
       crosshair: {
-        vertLine: { color: "rgba(224, 126, 38, 0.4)" },
-        horzLine: { color: "rgba(224, 126, 38, 0.4)" },
+        vertLine: { color: "rgba(240, 135, 38, 0.45)" },
+        horzLine: { color: "rgba(240, 135, 38, 0.45)" },
       },
       timeScale: {
         timeVisible: true,
@@ -281,9 +281,9 @@ export default function Portfolio() {
     });
     const series = chart.addCandlestickSeries({
       upColor: "#22C55E",
-      downColor: "#D9381E",
+      downColor: "#D93B16",
       wickUpColor: "#22C55E",
-      wickDownColor: "#D9381E",
+      wickDownColor: "#D93B16",
       borderVisible: false,
     });
 
@@ -481,7 +481,7 @@ export default function Portfolio() {
                   cy="90"
                   r="65"
                   fill="transparent"
-                  stroke="#221b19"
+                  stroke="#1b1919"
                   strokeWidth="28"
                 />
                 <g transform="rotate(-90 90 90)">
