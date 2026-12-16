@@ -71,7 +71,22 @@ describe("calcPreview (decimal.js emir önizlemesi ve backend borsa kuralları #
     expect(p!.dec).toBe(5);
   });
 
-  it("satışta toplamdan komisyonu düşer; eldeki miktar verilince maxQty ve insufficient hesaplar (#160)", () => {
+  it("satışta toplamdan komisyonu düşer; availablePosition verilmezse maxQty null ve insufficient false kalır", () => {
+    const p = calcPreview("SELL", "2500.00", "2", ETH_RULES, "0");
+    expect(p).not.toBeNull();
+    expect(p!.fee.toFixed(4)).toBe("5.0000");
+    expect(p!.total.toFixed(2)).toBe("4995.00");
+    expect(p!.remaining).toBeNull();
+    expect(p!.maxQty).toBeNull();
+    expect(p!.insufficient).toBe(false);
+
+    const pNull = calcPreview("SELL", "2500.00", "2", ETH_RULES, "0", null);
+    expect(pNull).not.toBeNull();
+    expect(pNull!.maxQty).toBeNull();
+    expect(pNull!.insufficient).toBe(false);
+  });
+
+  it("satışta eldeki miktar verilince maxQty ve insufficient hesaplar (#160)", () => {
     const p = calcPreview("SELL", "2500.00", "2", ETH_RULES, "0", "3.5");
     expect(p).not.toBeNull();
     expect(p!.fee.toFixed(4)).toBe("5.0000");

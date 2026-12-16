@@ -36,6 +36,7 @@ import {
   buildOrderPayload,
   calcPreview,
   digitsOf,
+  floorToStep,
   formatOrderSuccess as successText,
   getOrderErrorMessage,
   type OrderOk,
@@ -120,8 +121,8 @@ export default function Market() {
   const [success, setSuccess] = useState("");
   const keyRef = useRef(crypto.randomUUID());
 
-  // Pozisyonlar (Sat sekmesinde eldeki/satılabilir miktar için #160)
-  const [positions, setPositions] = useState<PortfolioPosition[]>([]);
+  // Pozisyonlar (null = henüz yüklenmedi/hata; yüklenene kadar Sat butonu kilitlenmez #160)
+  const [positions, setPositions] = useState<PortfolioPosition[] | null>(null);
 
   // Açık emirler ve fiyat alarmları (#127)
   const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
@@ -301,15 +302,32 @@ export default function Market() {
         ? targetPriceValidation.normalized
         : null;
   const reservedCash = calcReservedCash(user?.cash, user?.available_cash);
-  const selectedPosition = selectedCoin
-    ? positions.find((p) => p.symbol === selectedCoin.symbol) ?? null
-    : null;
+  const selectedPosition =
+    selectedCoin && positions !== null
+      ? positions.find((p) => p.symbol === selectedCoin.symbol) ?? null
+      : null;
   const openSellQtyForSelected = selectedCoin
     ? openOrders
         .filter((o) => o.symbol === selectedCoin.symbol && o.side === "SELL" && o.status === "OPEN")
         .map((o) => o.quantity)
     : [];
-  const sellPositionInfo = calcAvailableSellQty(selectedPosition?.quantity, openSellQtyForSelected);
+  const sellPositionInfo =
+    positions !== null
+      ? calcAvailableSellQty(selectedPosition?.quantity, openSellQtyForSelected)
+      : null;
+  const maxSellQty =
+    sellPositionInfo !== null && selectedCoin?.step_size
+      ? (() => {
+          try {
+            const step = new Decimal(selectedCoin.step_size);
+            if (!step.isFinite() || step.lte(0)) return null;
+            const max = floorToStep(sellPositionInfo.available, step);
+            return max.gt(0) ? { max, dec: step.decimalPlaces() } : null;
+          } catch {
+            return null;
+          }
+        })()
+      : null;
   const hasExchangeRules = Boolean(selectedCoin?.step_size && selectedCoin?.fee_rate);
   const preview =
     selectedCoin && previewPrice !== null && hasExchangeRules
@@ -324,7 +342,7 @@ export default function Market() {
             feeRate: selectedCoin.fee_rate,
           },
           cash,
-          sellPositionInfo.available.toFixed()
+          sellPositionInfo !== null ? sellPositionInfo.available.toFixed() : null
         )
       : null;
 
@@ -707,30 +725,23 @@ export default function Market() {
               <>
                 <p className="order-meta" data-testid="sell-available-balance">
                   {en ? "Available" : "Elinizde"}:{" "}
-                  {formatQty(sellPositionInfo.available.toFixed())}{" "}
-                  {getBaseAsset(selectedCoin.symbol)}
-                  {selectedCoin.step_size && sellPositionInfo.available.gt(0) && (
+                  {sellPositionInfo === null
+                    ? "—"
+                    : `${formatQty(sellPositionInfo.available.toFixed())} ${getBaseAsset(selectedCoin.symbol)}`}
+                  {maxSellQty && (
                     <>
                       {" · "}
                       <button
                         type="button"
                         className="order-max-btn"
-                        onClick={() => {
-                          try {
-                            const step = new Decimal(selectedCoin.step_size!);
-                            const max = sellPositionInfo.available.div(step).floor().mul(step);
-                            if (max.gt(0)) setQuantity(max.toFixed(step.decimalPlaces()));
-                          } catch {
-                            /* geçersiz adım */
-                          }
-                        }}
+                        onClick={() => setQuantity(maxSellQty.max.toFixed(maxSellQty.dec))}
                       >
                         {en ? "Max" : "En fazla"}
                       </button>
                     </>
                   )}
                 </p>
-                {sellPositionInfo.reserved.gt(0) && (
+                {sellPositionInfo && sellPositionInfo.reserved.gt(0) && (
                   <p className="order-warning" style={{ margin: "-10px 0 12px" }}>
                     {en
                       ? `${formatQty(sellPositionInfo.reserved.toFixed())} ${getBaseAsset(selectedCoin.symbol)} reserved in open sell orders`

@@ -69,11 +69,9 @@ export default function Landing() {
             </span>
           </div>
           <div className="landing-stat-item">
-            <span className="landing-stat-value">{en ? "12 Pairs" : "12 Parite"}</span>
+            <span className="landing-stat-value">{en ? "5 Pairs" : "5 Parite"}</span>
             <span className="landing-stat-label">
-              {en
-                ? "BTC, ETH, BNB, SOL, XRP, DOGE & More Live Feed"
-                : "BTC, ETH, BNB, SOL, XRP, DOGE ve Daha Fazlası"}
+              {en ? "BTC, ETH, BNB, SOL, XRP Live Feed" : "BTC, ETH, BNB, SOL, XRP Canlı Akış"}
             </span>
           </div>
           <div className="landing-stat-item">

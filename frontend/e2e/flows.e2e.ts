@@ -1674,4 +1674,88 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     expect(inputBg).not.toBe("rgb(255, 255, 255)");
     await page.getByRole("dialog").getByRole("button", { name: "Kapat" }).click();
   });
+
+  test("Akış 20 (#160): /portfolio gecikmeli veya hatalı döndüğünde Sat sekmesi kilitlenmez, dust bakiyede En fazla gizlenir", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    // 1) /portfolio 500 hatası döndüğünde Sat sekmesi "Elinizde: —" gösterir ve emir backend'e gidebilir
+    let sellOrderSent = false;
+    await page.route("**/api/portfolio", async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { code: "INTERNAL_ERROR", message: "Portfolio gecici hata" } }),
+      });
+    });
+    await page.route("**/api/orders", async (route) => {
+      if (route.request().method() === "POST") {
+        sellOrderSent = true;
+        await route.fulfill({
+          status: 201,
+          contentType: "application/json",
+          body: JSON.stringify({
+            order_id: "o-sell-fallback",
+            trade_id: "t-sell-fallback",
+            symbol: "BTCUSDT",
+            side: "SELL",
+            fill_price: "100000.00000000",
+            quantity: "0.01000000",
+            fee: "1.00000000",
+            cash_after: "10999.00000000",
+          }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+
+    await page.getByRole("button", { name: "Sat", exact: true }).click();
+    const sellMeta = page.getByTestId("sell-available-balance");
+    await expect(sellMeta).toContainText("Elinizde: —");
+    await expect(sellMeta.getByRole("button", { name: "En fazla" })).toHaveCount(0);
+
+    await page.locator("#order-quantity").fill("0.01");
+    await expect(page.getByText("Yetersiz coin bakiyesi.")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeEnabled();
+    await page.getByRole("button", { name: "Emri ver" }).click();
+    await expect.poll(() => sellOrderSent).toBe(true);
+
+    // 2) Elde step_size (0.00001) altında kırıntı (0.000004 BTC) varsa En fazla gizlenir
+    await page.unroute("**/api/portfolio");
+    await page.route("**/api/portfolio", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          cash: "10000.00000000",
+          equity: "10000.40000000",
+          realized_pnl: "0.00000000",
+          unrealized_pnl: "0.00000000",
+          valued_at: "2026-12-16T12:00:00.000Z",
+          positions: [
+            {
+              symbol: "BTCUSDT",
+              quantity: "0.00000400",
+              avg_cost: "100000.00000000",
+              market_value: "0.40000000",
+              unrealized_pnl: "0.00000000",
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+    await page.getByRole("button", { name: "Sat", exact: true }).click();
+    await expect(page.getByTestId("sell-available-balance")).toContainText("0.000004 BTC");
+    await expect(page.getByTestId("sell-available-balance").getByRole("button", { name: "En fazla" })).toHaveCount(0);
+  });
 });
