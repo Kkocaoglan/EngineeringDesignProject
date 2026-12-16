@@ -1758,4 +1758,114 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(page.getByTestId("sell-available-balance")).toContainText("0.000004 BTC");
     await expect(page.getByTestId("sell-available-balance").getByRole("button", { name: "En fazla" })).toHaveCount(0);
   });
+
+  test("Akış 21 (#161): 100 USDT tutar ile MARKET alım (quote_amount) ve AL/SAT %25-100 butonları", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    state.positions = [
+      {
+        symbol: "BTCUSDT",
+        quantity: "0.50000000",
+        avg_cost: "99000.00000000",
+        market_value: "50000.00000000",
+        unrealized_pnl: "500.00000000",
+      },
+    ];
+    state.openOrders = [
+      {
+        order_id: "o-open-sell-1",
+        status: "OPEN",
+        type: "LIMIT",
+        side: "SELL",
+        symbol: "BTCUSDT",
+        quantity: "0.10000000",
+        limit_price: "110000.00000000",
+        stop_price: null,
+        reject_reason: null,
+        trade_id: null,
+        created_at: "2026-12-16T10:00:00.000Z",
+      },
+    ];
+    await setupMockApi(page, state);
+
+    let capturedBody: Record<string, unknown> | null = null;
+    await page.route("**/api/orders", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      const payload = JSON.parse(route.request().postData() ?? "{}") as Record<string, unknown>;
+      capturedBody = payload;
+      const ask = new Decimal("100010.00000000");
+      const qty = new Decimal("0.00099000");
+      const notional = qty.mul(ask);
+      const fee = notional.mul("0.001");
+      const total = notional.plus(fee);
+      expect(total.lte(new Decimal("100"))).toBe(true);
+      const cashAfter = new Decimal(state.cash).minus(total).toFixed(8);
+      state.cash = cashAfter;
+      state.availableCash = cashAfter;
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({
+          order_id: "o-quote-1",
+          trade_id: "t-quote-1",
+          symbol: "BTCUSDT",
+          side: "BUY",
+          fill_price: ask.toFixed(8),
+          quantity: qty.toFixed(8),
+          fee: fee.toFixed(8),
+          cash_after: cashAfter,
+        }),
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(
+      page.locator(".market-table-column .market-table tbody tr", { hasText: "BTC/USDT" })
+    ).toBeVisible();
+
+    // 1) Tutar (USDT) moduna geç; min_notional (3 USDT) kilitli, 20000 USDT bakiye aşımı kilitli
+    await page.getByTestId("input-mode-toggle").getByRole("tab", { name: "Tutar (USDT)" }).click();
+    const quoteInput = page.locator("#order-quote-amount");
+    const submitBtn = page.getByRole("button", { name: "Emri ver" });
+
+    await quoteInput.fill("3");
+    await expect(page.getByText("Emir tutarı en az 5 USDT olmalıdır.")).toBeVisible();
+    await expect(submitBtn).toBeDisabled();
+
+    await quoteInput.fill("20000");
+    await expect(page.getByText("Yetersiz bakiye.")).toBeVisible();
+    await expect(submitBtn).toBeDisabled();
+
+    // 2) AL'da %25 ve %100 butonları kullanılabilir bakiyenin doğru yüzdesini doldurur
+    const pctGroup = page.getByTestId("percent-buttons");
+    await pctGroup.getByRole("button", { name: "%25" }).click();
+    await expect(quoteInput).toHaveValue("2500.00");
+    await pctGroup.getByRole("button", { name: "%100" }).click();
+    await expect(quoteInput).toHaveValue("10000.00");
+    await expect(submitBtn).toBeEnabled();
+
+    // 3) 100 USDT ile alım gönder -> payload'da quantity olmadan quote_amount: "100" gider
+    await quoteInput.fill("100");
+    await expect(page.getByText("Tahmini miktar: 0.00099 BTC")).toBeVisible();
+    await submitBtn.click();
+    await expect(page.getByText(/Emir gerçekleşti: 0\.00099 BTCUSDT/)).toBeVisible();
+
+    expect(capturedBody).not.toBeNull();
+    expect(capturedBody!.quote_amount).toBe("100");
+    expect(capturedBody!.quantity).toBeUndefined();
+
+    // 4) SAT sekmesinde açık satış rezervi (0.1 BTC) düşülerek 0.4 BTC üzerinden %50 ve %100 çalışır
+    await page.getByRole("button", { name: "Sat", exact: true }).click();
+    await expect(page.getByTestId("sell-available-balance")).toContainText("Elinizde: 0.4 BTC");
+    await pctGroup.getByRole("button", { name: "%50" }).click();
+    await expect(page.locator("#order-quantity")).toHaveValue("0.20000");
+    await pctGroup.getByRole("button", { name: "%100" }).click();
+    await expect(page.locator("#order-quantity")).toHaveValue("0.40000");
+    await expect(submitBtn).toBeEnabled();
+  });
 });

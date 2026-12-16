@@ -2,11 +2,16 @@ import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
 import {
   buildOrderPayload,
+  calcPercentInputValue,
   calcPreview,
+  calcQuoteAmountPreview,
   digitsOf,
   floorToStep,
   formatOrderSuccess,
   getOrderErrorMessage,
+  mul8,
+  q8,
+  quantityForQuote,
   type ExchangeRules,
 } from "./orderPreview";
 
@@ -264,5 +269,117 @@ describe("emir hata eşleme, basamak ve başarı metni", () => {
     });
     expect(openMsg).toContain("Limit emri oluşturuldu");
     expect(openMsg).toContain("95,000.00 USDT");
+  });
+});
+
+describe("tutar (USDT) ile alım ve %25/50/75/100 butonları (#161)", () => {
+  it("calcQuoteAmountPreview 100 USDT bütçeyi aşmayan en büyük step-katı miktarı ve komisyonu hesaplar", () => {
+    const p = calcQuoteAmountPreview("100010.00", "100", BTC_RULES, "10000.00");
+    expect(p).not.toBeNull();
+    expect(p!.qty.gt(0)).toBe(true);
+    expect(p!.total.lte(new Decimal("100"))).toBe(true);
+    expect(p!.belowMinNotional).toBe(false);
+    expect(p!.insufficient).toBe(false);
+    expect(p!.qty.toFixed(5)).toBe("0.00099");
+  });
+
+  it("quantityForQuote backend money.mul (8 ondalık ROUND_HALF_EVEN) sınırında 1e-8 taşma üretmez (#161)", () => {
+    // q = 0.0001, price = 10000.14995, feeRate = 0.001:
+    // yuvarlamasız notional+fee = 1.001015009995 <= 1.00101501,
+    // ancak backend mul() (q8 ROUND_HALF_EVEN) ile notional = 1.00001500, fee = 0.00100002 -> toplam 1.00101502 > 1.00101501.
+    const price = new Decimal("10000.14995");
+    const feeRate = new Decimal("0.001");
+    const step = new Decimal("0.00001");
+    const quoteAmount = new Decimal("1.00101501");
+
+    const q = quantityForQuote(quoteAmount, price, feeRate, step);
+    expect(q.toFixed(5)).toBe("0.00009");
+    const notional = mul8(q, price);
+    const fee = mul8(notional, feeRate);
+    expect(notional.plus(fee).lte(quoteAmount)).toBe(true);
+    expect(q8(new Decimal("1.000014995")).toFixed(8)).toBe("1.00001500");
+  });
+
+  it("calcQuoteAmountPreview min_notional altı ve bakiye aşımını yakalar", () => {
+    const low = calcQuoteAmountPreview("100010.00", "3", BTC_RULES, "10000.00");
+    expect(low).not.toBeNull();
+    expect(low!.belowMinNotional).toBe(true);
+
+    const over = calcQuoteAmountPreview("100010.00", "20000", BTC_RULES, "10000.00");
+    expect(over).not.toBeNull();
+    expect(over!.insufficient).toBe(true);
+  });
+
+  it("buildOrderPayload MARKET BUY quote_amount gövdesinde quantity göndermeden quote_amount yazar", () => {
+    const payload = buildOrderPayload({
+      symbol: "BTCUSDT",
+      side: "BUY",
+      type: "MARKET",
+      quoteAmount: "100",
+      expectedPrice: "100010.00",
+    });
+    expect(payload).toEqual({
+      symbol: "BTCUSDT",
+      side: "BUY",
+      quote_amount: "100",
+      expected_price: "100010.00",
+    });
+    expect("quantity" in payload).toBe(false);
+  });
+
+  it("calcPercentInputValue AL (Tutar/Miktar) ve SAT için üst sınırı aşmayan değer üretir", () => {
+    expect(
+      calcPercentInputValue({
+        mode: "QUOTE_AMOUNT",
+        side: "BUY",
+        percent: 25,
+        price: "100010.00",
+        stepSize: BTC_RULES.stepSize,
+        feeRate: BTC_RULES.feeRate,
+        cash: "10000.00",
+        availablePosition: "0",
+      })
+    ).toBe("2500.00");
+
+    const buy100Qty = calcPercentInputValue({
+      mode: "QUANTITY",
+      side: "BUY",
+      percent: 100,
+      price: "100010.00",
+      stepSize: BTC_RULES.stepSize,
+      feeRate: BTC_RULES.feeRate,
+      cash: "10000.00",
+      availablePosition: "0",
+    });
+    expect(buy100Qty).not.toBeNull();
+    const check = calcPreview("BUY", "100010.00", buy100Qty!, BTC_RULES, "10000.00");
+    expect(check!.insufficient).toBe(false);
+    expect(check!.total.lte(new Decimal("10000.00"))).toBe(true);
+
+    expect(
+      calcPercentInputValue({
+        mode: "QUANTITY",
+        side: "SELL",
+        percent: 50,
+        price: "100000.00",
+        stepSize: BTC_RULES.stepSize,
+        feeRate: BTC_RULES.feeRate,
+        cash: "10000.00",
+        availablePosition: "0.40000000",
+      })
+    ).toBe("0.20000");
+
+    expect(
+      calcPercentInputValue({
+        mode: "QUANTITY",
+        side: "SELL",
+        percent: 100,
+        price: "100000.00",
+        stepSize: BTC_RULES.stepSize,
+        feeRate: BTC_RULES.feeRate,
+        cash: "10000.00",
+        availablePosition: "0.40000000",
+      })
+    ).toBe("0.40000");
   });
 });

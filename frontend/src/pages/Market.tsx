@@ -34,7 +34,9 @@ import {
 } from "../utils/marketState";
 import {
   buildOrderPayload,
+  calcPercentInputValue,
   calcPreview,
+  calcQuoteAmountPreview,
   digitsOf,
   floorToStep,
   formatOrderSuccess as successText,
@@ -113,7 +115,9 @@ export default function Market() {
   const [selected, setSelected] = useState<string | null>(null);
   const [orderType, setOrderType] = useState<OrderType>("MARKET");
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
+  const [inputMode, setInputMode] = useState<"QUANTITY" | "QUOTE_AMOUNT">("QUANTITY");
   const [quantity, setQuantity] = useState("");
+  const [quoteAmount, setQuoteAmount] = useState("");
   const [targetPrice, setTargetPrice] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -328,27 +332,42 @@ export default function Market() {
           }
         })()
       : null;
+  const canUseQuoteAmount = orderType === "MARKET" && effectiveSide === "BUY";
+  const activeInputMode: "QUANTITY" | "QUOTE_AMOUNT" = canUseQuoteAmount ? inputMode : "QUANTITY";
   const hasExchangeRules = Boolean(selectedCoin?.step_size && selectedCoin?.fee_rate);
   const preview =
     selectedCoin && previewPrice !== null && hasExchangeRules
-      ? calcPreview(
-          effectiveSide,
-          previewPrice,
-          quantity,
-          {
-            stepSize: selectedCoin.step_size,
-            minQty: selectedCoin.min_qty,
-            minNotional: selectedCoin.min_notional,
-            feeRate: selectedCoin.fee_rate,
-          },
-          cash,
-          sellPositionInfo !== null ? sellPositionInfo.available.toFixed() : null
-        )
+      ? activeInputMode === "QUOTE_AMOUNT"
+        ? calcQuoteAmountPreview(
+            previewPrice,
+            quoteAmount,
+            {
+              stepSize: selectedCoin.step_size,
+              minQty: selectedCoin.min_qty,
+              minNotional: selectedCoin.min_notional,
+              feeRate: selectedCoin.fee_rate,
+            },
+            cash
+          )
+        : calcPreview(
+            effectiveSide,
+            previewPrice,
+            quantity,
+            {
+              stepSize: selectedCoin.step_size,
+              minQty: selectedCoin.min_qty,
+              minNotional: selectedCoin.min_notional,
+              feeRate: selectedCoin.fee_rate,
+            },
+            cash,
+            sellPositionInfo !== null ? sellPositionInfo.available.toFixed() : null
+          )
       : null;
 
   function selectCoin(symbol: string) {
     setSelected(symbol);
     setQuantity("");
+    setQuoteAmount("");
     setTargetPrice("");
     setError("");
     setSuccess("");
@@ -363,6 +382,35 @@ export default function Market() {
     setError("");
     setSuccess("");
     keyRef.current = crypto.randomUUID();
+  }
+
+  function changeInputMode(next: "QUANTITY" | "QUOTE_AMOUNT") {
+    setInputMode(next);
+    setError("");
+    setSuccess("");
+    keyRef.current = crypto.randomUUID();
+  }
+
+  function applyPercent(percent: 25 | 50 | 75 | 100) {
+    if (!selectedCoin) return;
+    const nextVal = calcPercentInputValue({
+      mode: activeInputMode,
+      side: effectiveSide,
+      percent,
+      price: previewPrice,
+      stepSize: selectedCoin.step_size,
+      feeRate: selectedCoin.fee_rate,
+      cash,
+      availablePosition: sellPositionInfo !== null ? sellPositionInfo.available.toFixed() : null,
+    });
+    if (nextVal === null) return;
+    setError("");
+    setSuccess("");
+    if (activeInputMode === "QUOTE_AMOUNT") {
+      setQuoteAmount(nextVal);
+    } else {
+      setQuantity(nextVal);
+    }
   }
 
   async function handleSubmit() {
@@ -384,21 +432,30 @@ export default function Market() {
     setError("");
     setSuccess("");
 
-    const payload = buildOrderPayload({
-      symbol: selectedCoin.symbol,
-      side: effectiveSide,
-      type: orderType,
-      quantity: preview.qty.toFixed(preview.dec), // string
-      expectedPrice: livePrice,
-      limitPrice:
-        orderType === "LIMIT" && targetPriceValidation?.valid
-          ? targetPriceValidation.normalized
-          : null,
-      stopPrice:
-        orderType === "STOP" && targetPriceValidation?.valid
-          ? targetPriceValidation.normalized
-          : null,
-    });
+    const payload =
+      activeInputMode === "QUOTE_AMOUNT"
+        ? buildOrderPayload({
+            symbol: selectedCoin.symbol,
+            side: "BUY",
+            type: "MARKET",
+            quoteAmount: new Decimal(quoteAmount.trim()).toFixed(),
+            expectedPrice: livePrice,
+          })
+        : buildOrderPayload({
+            symbol: selectedCoin.symbol,
+            side: effectiveSide,
+            type: orderType,
+            quantity: preview.qty.toFixed(preview.dec), // string
+            expectedPrice: livePrice,
+            limitPrice:
+              orderType === "LIMIT" && targetPriceValidation?.valid
+                ? targetPriceValidation.normalized
+                : null,
+            stopPrice:
+              orderType === "STOP" && targetPriceValidation?.valid
+                ? targetPriceValidation.normalized
+                : null,
+          });
 
     const result = await submitOrder(payload, keyRef.current, effectiveSide, () => setChecking(true));
 
@@ -408,6 +465,7 @@ export default function Market() {
     if (result.ok) {
       keyRef.current = crypto.randomUUID();
       setQuantity("");
+      setQuoteAmount("");
       if (orderType !== "MARKET") {
         setTargetPrice("");
       }
@@ -775,21 +833,96 @@ export default function Market() {
               </label>
             )}
 
-            <label className="order-field-label">
-              {en ? "Quantity" : "Miktar"}{" "}
-              <input
-                id="order-quantity"
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-                inputMode="decimal"
-                placeholder="0.00"
-              />
-            </label>
+            {canUseQuoteAmount && (
+              <div
+                className="input-mode-tabs"
+                role="tablist"
+                data-testid="input-mode-toggle"
+                aria-label={en ? "Order input mode" : "Emir giriş türü"}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeInputMode === "QUANTITY"}
+                  className={`input-mode-btn ${activeInputMode === "QUANTITY" ? "active" : ""}`}
+                  onClick={() => changeInputMode("QUANTITY")}
+                >
+                  {en
+                    ? `Quantity (${getBaseAsset(selectedCoin.symbol)})`
+                    : `Miktar (${getBaseAsset(selectedCoin.symbol)})`}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeInputMode === "QUOTE_AMOUNT"}
+                  className={`input-mode-btn ${activeInputMode === "QUOTE_AMOUNT" ? "active" : ""}`}
+                  onClick={() => changeInputMode("QUOTE_AMOUNT")}
+                >
+                  {en ? "Amount (USDT)" : "Tutar (USDT)"}
+                </button>
+              </div>
+            )}
+
+            {activeInputMode === "QUOTE_AMOUNT" ? (
+              <label className="order-field-label">
+                {en ? "Amount (USDT)" : "Tutar (USDT)"}{" "}
+                <input
+                  id="order-quote-amount"
+                  value={quoteAmount}
+                  onChange={(e) => setQuoteAmount(e.target.value)}
+                  inputMode="decimal"
+                  placeholder="100.00"
+                />
+              </label>
+            ) : (
+              <label className="order-field-label">
+                {en ? "Quantity" : "Miktar"}{" "}
+                <input
+                  id="order-quantity"
+                  value={quantity}
+                  onChange={(e) => setQuantity(e.target.value)}
+                  inputMode="decimal"
+                  placeholder="0.00"
+                />
+              </label>
+            )}
+
+            <div className="order-percent-row" data-testid="percent-buttons">
+              {([25, 50, 75, 100] as const).map((pct) => {
+                const canApply =
+                  calcPercentInputValue({
+                    mode: activeInputMode,
+                    side: effectiveSide,
+                    percent: pct,
+                    price: previewPrice,
+                    stepSize: selectedCoin.step_size,
+                    feeRate: selectedCoin.fee_rate,
+                    cash,
+                    availablePosition:
+                      sellPositionInfo !== null ? sellPositionInfo.available.toFixed() : null,
+                  }) !== null;
+                return (
+                  <button
+                    key={pct}
+                    type="button"
+                    className="order-percent-btn"
+                    disabled={!canApply}
+                    onClick={() => applyPercent(pct)}
+                  >
+                    %{pct}
+                  </button>
+                );
+              })}
+            </div>
 
             {preview && (
               <div className="order-preview">
                 <div>
-                  {en ? "Quantity" : "Miktar"}: {preview.qty.toFixed(preview.dec)}
+                  {activeInputMode === "QUOTE_AMOUNT"
+                    ? en
+                      ? `Est. Quantity: ${preview.qty.toFixed(preview.dec)} ${getBaseAsset(selectedCoin.symbol)}`
+                      : `Tahmini miktar: ${preview.qty.toFixed(preview.dec)} ${getBaseAsset(selectedCoin.symbol)}`
+                    : `${en ? "Quantity" : "Miktar"}: ${preview.qty.toFixed(preview.dec)}`}
                 </div>
                 <div>
                   {en ? "Fee" : "Komisyon"}: {formatMoney(preview.fee.toFixed(), 4)} USDT
