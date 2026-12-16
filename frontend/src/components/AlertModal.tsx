@@ -100,7 +100,7 @@ export const AlertModal: FC<AlertModalProps> = ({
           </button>
         </div>
 
-        <p style={{ color: "#94a3b8", fontSize: 13.5, margin: "0 0 14px" }}>
+        <p className="modal-subtitle">
           {en
             ? "Notify me when the price moves:"
             : "Fiyat şu koşula ulaşınca haber ver:"}

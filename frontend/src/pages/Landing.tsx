@@ -9,7 +9,7 @@ export default function Landing() {
 
   if (loading) {
     return (
-      <div style={{ textAlign: "center", padding: "60px 20px", color: "#94a3b8", fontSize: "15px" }}>
+      <div className="loading-screen">
         {en ? "Loading..." : "Yükleniyor..."}
       </div>
     );
@@ -21,6 +21,7 @@ export default function Landing() {
 
   return (
     <section className="landing-page">
+      <div className="landing-ember-arc" aria-hidden="true" />
       <div className="landing-hero">
         <div className="landing-badge">
           <span className="landing-badge-dot" />
@@ -62,7 +63,7 @@ export default function Landing() {
         </div>
 
         <div className="landing-stats">
-          <div className="landing-stat-item">
+          <div className="landing-stat-item landing-stat-featured">
             <span className="landing-stat-value">10,000 USDT</span>
             <span className="landing-stat-label">
               {en ? "Starting Virtual Balance" : "Başlangıç Sanal Bakiye"}
