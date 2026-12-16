@@ -46,6 +46,16 @@ class QuoteGuard:
         self._provider = provider
         self._source = source if source is not None else settings.market_source
 
+    @property
+    def provider(self) -> Any | None:
+        """Bağlı piyasa verisi sağlayıcısı (varsa)."""
+        return self._provider
+
+    @property
+    def source(self) -> str:
+        """Aktif piyasa verisi kaynağı (live|replay|random)."""
+        return self._source
+
     def is_fresh(self, symbol: str) -> bool:
         """Sembolün bellekteki son fiyatı stale_seconds eşiği içinde mi?"""
         quote = self._store.get(symbol.upper())
@@ -104,6 +114,34 @@ def get_quote_guard() -> QuoteGuard:
     if _default_guard is None:
         _default_guard = QuoteGuard()
     return _default_guard
+
+
+def configure_quote_guard(
+    *,
+    store: QuoteStore | None = None,
+    clock: Clock | None = None,
+    stale_seconds: float | int | None = None,
+    symbols: Sequence[str] | None = None,
+    provider: Any | None = None,
+    source: str | None = None,
+) -> QuoteGuard:
+    """Uygulama açılışında paylaşılan QuoteGuard örneğini aktif sağlayıcı ve kaynakla kurar."""
+    global _default_guard
+    _default_guard = QuoteGuard(
+        store=store,
+        clock=clock,
+        stale_seconds=stale_seconds,
+        symbols=symbols,
+        provider=provider,
+        source=source,
+    )
+    return _default_guard
+
+
+def reset_quote_guard() -> None:
+    """Paylaşılan QuoteGuard örneğini sıfırlar (kapanış / test izolasyonu)."""
+    global _default_guard
+    _default_guard = None
 
 
 def get_tradeable_quote(symbol: str) -> Quote:
