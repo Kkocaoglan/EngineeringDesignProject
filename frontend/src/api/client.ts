@@ -173,6 +173,25 @@ export type TransferResponse = TransferItem & {
   cash_after: string;
 };
 
+export type PortfolioPosition = {
+  symbol: string;
+  quantity: string;
+  avg_cost: string;
+  market_value: string;
+  unrealized_pnl: string;
+};
+
+export type PortfolioResponse = {
+  cash: string;
+  equity: string;
+  realized_pnl: string;
+  unrealized_pnl: string;
+  net_deposits?: string;
+  stale?: boolean;
+  valued_at: string;
+  positions: PortfolioPosition[];
+};
+
 export type OpenOrder = OrderEventPayload;
 export type PriceAlert = AlertEventPayload;
 
@@ -209,6 +228,12 @@ export const api = {
 
   transfers: () =>
     apiFetch<TransferItem[]>("/account/transfers", {
+      method: "GET",
+    }),
+
+  // Portföy (#160 — Sat sekmesinde eldeki miktar için)
+  getPortfolio: () =>
+    apiFetch<PortfolioResponse>("/portfolio", {
       method: "GET",
     }),
 

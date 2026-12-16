@@ -49,7 +49,7 @@ export default function Landing() {
           </p>
         ) : (
           <p className="landing-subtitle">
-            Gerçek zamanlı kripto borsa fiyatlarıyla <strong>10.000 USDT</strong> sanal bakiye
+            Gerçek zamanlı kripto borsa fiyatlarıyla <strong>10,000 USDT</strong> sanal bakiye
             üzerinden alım-satım yapın. Gerçek para riske atmadan portföyünüzü yönetin,
             mum grafiklerini inceleyin ve işlem geçmişinizi takip edin.
           </p>
@@ -69,9 +69,11 @@ export default function Landing() {
             </span>
           </div>
           <div className="landing-stat-item">
-            <span className="landing-stat-value">{en ? "5 Pairs" : "5 Parite"}</span>
+            <span className="landing-stat-value">{en ? "12 Pairs" : "12 Parite"}</span>
             <span className="landing-stat-label">
-              {en ? "BTC, ETH, BNB, SOL, XRP Live Feed" : "BTC, ETH, BNB, SOL, XRP Canlı Akış"}
+              {en
+                ? "BTC, ETH, BNB, SOL, XRP, DOGE & More Live Feed"
+                : "BTC, ETH, BNB, SOL, XRP, DOGE ve Daha Fazlası"}
             </span>
           </div>
           <div className="landing-stat-item">

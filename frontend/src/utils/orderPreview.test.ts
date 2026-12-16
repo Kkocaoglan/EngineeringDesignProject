@@ -71,14 +71,18 @@ describe("calcPreview (decimal.js emir önizlemesi ve backend borsa kuralları #
     expect(p!.dec).toBe(5);
   });
 
-  it("satışta toplamdan komisyonu düşer ve nakit bakiye kontrolü uygulamaz", () => {
-    const p = calcPreview("SELL", "2500.00", "2", ETH_RULES, "0");
+  it("satışta toplamdan komisyonu düşer; eldeki miktar verilince maxQty ve insufficient hesaplar (#160)", () => {
+    const p = calcPreview("SELL", "2500.00", "2", ETH_RULES, "0", "3.5");
     expect(p).not.toBeNull();
     expect(p!.fee.toFixed(4)).toBe("5.0000");
     expect(p!.total.toFixed(2)).toBe("4995.00");
     expect(p!.remaining).toBeNull();
-    expect(p!.maxQty).toBeNull();
+    expect(p!.maxQty?.toFixed(4)).toBe("3.5000");
     expect(p!.insufficient).toBe(false);
+
+    const tooMuch = calcPreview("SELL", "2500.00", "4", ETH_RULES, "0", "3.5");
+    expect(tooMuch).not.toBeNull();
+    expect(tooMuch!.insufficient).toBe(true);
   });
 
   it("adım katı olmayan girişi aşağı yuvarlar ve rounded bayrağını true yapar", () => {
@@ -160,6 +164,8 @@ describe("emir hata eşleme, basamak ve başarı metni", () => {
     expect(getOrderErrorMessage("FILTER_VIOLATION", "   ")).toBe(
       "Miktar veya tutar borsa kurallarına uymuyor."
     );
+    expect(getOrderErrorMessage("DEPTH_EXCEEDED", null, "SELL")).not.toContain("alınamıyor");
+    expect(getOrderErrorMessage("DEPTH_EXCEEDED", null, "SELL")).toContain("satılamıyor");
     expect(getOrderErrorMessage("INSUFFICIENT_FUNDS")).toBe("Yetersiz bakiye.");
     expect(getOrderErrorMessage("QUOTE_STALE")).toContain("Canlı fiyat alınamıyor");
     expect(getOrderErrorMessage("UNKNOWN_CODE")).toBe("Emir reddedildi.");
@@ -174,8 +180,8 @@ describe("emir hata eşleme, basamak ve başarı metni", () => {
       cash_after: "8998.89990000",
     });
     expect(text).toContain("0.01 BTCUSDT");
-    expect(text).toContain("100010.00 USDT");
-    expect(text).toContain("8998.90 USDT");
+    expect(text).toContain("100,010.00 USDT");
+    expect(text).toContain("8,998.90 USDT");
   });
 
   it("yeni limit/stop ve alarm hata kodlarını Türkçe mesaja çevirir", () => {
@@ -242,6 +248,6 @@ describe("emir hata eşleme, basamak ve başarı metni", () => {
       limit_price: "95000.00",
     });
     expect(openMsg).toContain("Limit emri oluşturuldu");
-    expect(openMsg).toContain("95000.00 USDT");
+    expect(openMsg).toContain("95,000.00 USDT");
   });
 });

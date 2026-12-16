@@ -801,7 +801,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
 
     await expect(page).toHaveURL(/\/market$/);
     await expect(page.getByText("ogrenci@ornek.edu.tr")).toBeVisible();
-    await expect(page.getByText("10000.00 USDT").first()).toBeVisible();
+    await expect(page.getByText("10,000.00 USDT").first()).toBeVisible();
 
     // Çıkış yapıp tekrar giriş ekranından giriş doğrulaması
     await page.getByRole("button", { name: "Çıkış Yap" }).click();
@@ -813,7 +813,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await page.getByRole("button", { name: "Giriş Yap" }).click();
 
     await expect(page).toHaveURL(/\/market$/);
-    await expect(page.getByText("Bakiye: 10000.00 USDT")).toBeVisible();
+    await expect(page.getByText("Bakiye: 10,000.00 USDT")).toBeVisible();
   });
 
   test("Akış 2: Canlı fiyat -> BTC alım -> Portföyde görünme -> Satım -> Geçmişte görünme", async ({
@@ -825,7 +825,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
 
     await page.goto("/market");
     await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
-    await expect(page.getByText("100010.00").first()).toBeVisible();
+    await expect(page.getByText("100,010.00").first()).toBeVisible();
 
     // 0.01 BTC alım emri
     const qtyInput = page.locator(".order-form input");
@@ -834,7 +834,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await page.getByRole("button", { name: "Emri ver" }).click();
 
     await expect(page.getByText(/Emir gerçekleşti: 0\.01 BTCUSDT/)).toBeVisible();
-    await expect(page.getByText("Bakiye: 8998.90 USDT")).toBeVisible();
+    await expect(page.getByText("Bakiye: 8,998.90 USDT")).toBeVisible();
 
     // Portföy ekranında BTC pozisyonunu gör
     await page.getByRole("link", { name: "Portföy", exact: true }).click();
@@ -938,7 +938,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
 
     await expect(page).toHaveURL(/\/market$/);
     await expect(page.getByText(uniqueEmail)).toBeVisible();
-    await expect(page.getByText("10000.00 USDT").first()).toBeVisible();
+    await expect(page.getByText("10,000.00 USDT").first()).toBeVisible();
 
     await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
     await page.locator(".order-form input").fill("0.01");
@@ -1050,8 +1050,8 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(headers.nth(2)).toHaveText("Satış (bid)");
 
     const btcRowCells = page.locator(".market-table tbody tr", { hasText: "BTC/USDT" }).locator("td");
-    await expect(btcRowCells.nth(1)).toHaveText("100010.00");
-    await expect(btcRowCells.nth(2)).toHaveText("100000.00");
+    await expect(btcRowCells.nth(1)).toHaveText("100,010.00");
+    await expect(btcRowCells.nth(2)).toHaveText("100,000.00");
   });
 
   test("Akış 9 (#68): İlk /markets tradeable:false iken kilitli başlar, SSE taze fiyat verince açılır", async ({
@@ -1125,7 +1125,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
 
     // 2) SSE sağlıklı duruma ve taze fiyata geçince sayfa yenilenmeden açılır
     allowHealthy = true;
-    await expect(page.getByText("100010.00").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("100,010.00").first()).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole("button", { name: "Emri ver" })).toBeEnabled({ timeout: 10000 });
   });
 
@@ -1288,8 +1288,8 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     // SSE gerçekten canlı olmalı; "!isLive -> Bağlantı yok" dalından yanlış pozitif geçmemeli
     await expect(btcRow).not.toContainText("Bağlantı yok");
     await expect(btcRow).toContainText("İşleme kapalı");
-    // Eşit zaman damgasında backend satırı (99999.00) SSE kaydının (100000.00) üzerine yazmış olmalı
-    await expect(btcRow).toContainText("99999.00");
+    // Eşit zaman damgasında backend satırı (99,999.00) SSE kaydının (100,000.00) üzerine yazmış olmalı
+    await expect(btcRow).toContainText("99,999.00");
     await page.locator(".order-form input").fill("0.01");
     await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
   });
@@ -1360,7 +1360,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await dialog.locator("input").fill("500");
     await dialog.getByRole("button", { name: "Yatırmayı Onayla" }).click();
     await expect(dialog).toContainText("500.00 USDT yatırıldı", { timeout: 10000 });
-    await expect(page.getByText("10500.00 USDT").first()).toBeVisible();
+    await expect(page.getByText("10,500.00 USDT").first()).toBeVisible();
     expect(state.transferKeysSeen.length).toBe(2);
     expect(state.transferKeysSeen[0]).toBeTruthy();
     expect(state.transferKeysSeen[0]).toBe(state.transferKeysSeen[1]);
@@ -1550,6 +1550,19 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
       const fillPrice = payload.side === "BUY" ? "0.15010000" : "0.15000000";
       const fee = payload.side === "BUY" ? "0.01501000" : "0.01500000";
       const cashAfter = payload.side === "BUY" ? "9984.97499000" : "9999.95999000";
+      if (payload.side === "BUY") {
+        state.positions = [
+          {
+            symbol: payload.symbol,
+            quantity: payload.quantity,
+            avg_cost: "0.15025010",
+            market_value: "15.00000000",
+            unrealized_pnl: "-0.02501000",
+          },
+        ];
+      } else {
+        state.positions = [];
+      }
       await route.fulfill({
         status: 201,
         contentType: "application/json",
@@ -1605,5 +1618,60 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(options).toHaveCount(13);
     await expect(page.locator("select.select-input")).toContainText("DOGE/USDT");
     await expect(page.locator("select.select-input")).toContainText("NEAR/USDT");
+  });
+
+  test("Akış 19 (#160): Sat sekmesinde eldeki miktar ve En fazla, koyu modal inputu, 1440 px tek satır header ve sağa hizalı sayısal sütunlar", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const state = createInitialState();
+    state.loggedIn = true;
+    state.availableCash = "8598.60000000"; // 1,401.40 USDT açık emirde ayrılmış
+    state.positions = [
+      {
+        symbol: "BTCUSDT",
+        quantity: "0.50000000",
+        avg_cost: "99000.00000000",
+        market_value: "50000.00000000",
+        unrealized_pnl: "500.00000000",
+      },
+    ];
+    await setupMockApi(page, state);
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+
+    // 1) Header 1440 px'te ayrılmış bakiye ile bile tek satırda kalır
+    const navHeight = await page.locator("nav.navbar-inner").evaluate((el) => el.getBoundingClientRect().height);
+    expect(navHeight).toBeLessThanOrEqual(72);
+
+    // 2) Sayısal sütun sağa hizalı
+    const askAlign = await page
+      .locator(".market-table-column .market-table tbody tr")
+      .first()
+      .locator("td")
+      .nth(1)
+      .evaluate((el) => getComputedStyle(el).textAlign);
+    expect(askAlign).toBe("right");
+
+    // 3) Sat sekmesinde "Elinizde: 0.5 BTC" görünür, En fazla çalışır ve fazlası butonu kilitler
+    await page.getByRole("button", { name: "Sat", exact: true }).click();
+    const sellMeta = page.getByTestId("sell-available-balance");
+    await expect(sellMeta).toContainText("Elinizde: 0.5 BTC");
+
+    await sellMeta.getByRole("button", { name: "En fazla" }).click();
+    await expect(page.locator("#order-quantity")).toHaveValue("0.50000");
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeEnabled();
+
+    await page.locator("#order-quantity").fill("0.6");
+    await expect(page.getByText("Yetersiz coin bakiyesi.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Emri ver" })).toBeDisabled();
+
+    // 4) Cüzdan modalındaki input koyu temaya uygundur (beyaz değil)
+    await page.getByRole("button", { name: "Cüzdan" }).click();
+    const modalInput = page.getByRole("dialog").locator("input").first();
+    const inputBg = await modalInput.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(inputBg).not.toBe("rgb(255, 255, 255)");
+    await page.getByRole("dialog").getByRole("button", { name: "Kapat" }).click();
   });
 });

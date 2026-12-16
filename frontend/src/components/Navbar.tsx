@@ -5,15 +5,10 @@ import { useLanguage } from "../context/languageContextDef";
 import { useMarketSource } from "../hooks/useLiveStream";
 import { calcReservedCash, formatMoney } from "../utils/format";
 import { WalletModal } from "./WalletModal";
-import Decimal from "decimal.js";
 
 function formatCash(val?: string) {
   if (!val) return "—";
-  try {
-    return new Decimal(val).toFixed(2);
-  } catch {
-    return val;
-  }
+  return formatMoney(val, 2);
 }
 
 export const Navbar: FC = () => {
@@ -156,7 +151,7 @@ export const Navbar: FC = () => {
               style={{
                 border: "none",
                 background: !en ? "#1e293b" : "transparent",
-                color: !en ? "#38bdf8" : "#64748b",
+                color: !en ? "#38bdf8" : "#94a3b8",
                 fontWeight: 700,
                 fontSize: "12px",
                 padding: "4px 10px",
@@ -172,7 +167,7 @@ export const Navbar: FC = () => {
               style={{
                 border: "none",
                 background: en ? "#1e293b" : "transparent",
-                color: en ? "#38bdf8" : "#64748b",
+                color: en ? "#38bdf8" : "#94a3b8",
                 fontWeight: 700,
                 fontSize: "12px",
                 padding: "4px 10px",
@@ -204,8 +199,8 @@ export const Navbar: FC = () => {
                     }
                   >
                     {en
-                      ? `(${formatMoney(reservedCash.toFixed(2))} USDT reserved)`
-                      : `(${formatMoney(reservedCash.toFixed(2))} USDT emirlerde ayrılmış)`}
+                      ? `(${formatMoney(reservedCash.toFixed(2))} reserved)`
+                      : `(${formatMoney(reservedCash.toFixed(2))} ayrılmış)`}
                   </span>
                 )}
               </div>

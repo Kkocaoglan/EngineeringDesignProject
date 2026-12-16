@@ -2,10 +2,15 @@ import Decimal from "decimal.js";
 
 const MAX_TRANSFER_AMOUNT = new Decimal("1000000");
 
-/** Para değerini binlik ayırıcı ve sabit ondalık basamakla biçimlendirir (decimal.js). */
+/**
+ * Merkezi para/fiyat biçimleyici (decimal.js, #160):
+ * Binlik ayırıcı ve sabit ondalık basamak uygular; `-0.00` oluşumunu engeller.
+ */
 export function formatMoney(s: string, digits = 2): string {
   try {
-    const [int, frac] = new Decimal(s).toFixed(digits).split(".");
+    const rounded = new Decimal(s).toDecimalPlaces(digits);
+    const normalized = rounded.isZero() ? new Decimal(0) : rounded;
+    const [int, frac] = normalized.toFixed(digits).split(".");
     const neg = int.startsWith("-");
     const body = (neg ? int.slice(1) : int).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     return `${neg ? "-" : ""}${body}${frac ? "." + frac : ""}`;
@@ -14,23 +19,21 @@ export function formatMoney(s: string, digits = 2): string {
   }
 }
 
-/** Coin miktarını üstel gösterim ve gereksiz sıfır olmadan biçimlendirir. */
+/** Coin miktarını üstel gösterim, `-0` ve gereksiz sıfır olmadan biçimlendirir. */
 export function formatQty(s: string): string {
   try {
-    return new Decimal(s).toFixed();
+    const d = new Decimal(s);
+    if (d.isZero()) return "0";
+    return d.toFixed();
   } catch {
     return s;
   }
 }
 
-/** Piyasa fiyatını istenen ondalık basamakla gösterir; boşsa "—" döner. */
+/** Piyasa fiyatını merkezi biçimleyiciyle istenen basamakta gösterir; boşsa "—" döner. */
 export function formatPrice(value: string | null, digits = 2): string {
   if (value === null) return "—";
-  try {
-    return new Decimal(value).toFixed(digits);
-  } catch {
-    return value;
-  }
+  return formatMoney(value, digits);
 }
 
 /** Sadece renk için işaret bakılır; K/Z hesaplanmaz. */
@@ -62,6 +65,39 @@ export function calcTradeTotal(side: "BUY" | "SELL", notional: string, fee: stri
   const n = new Decimal(notional);
   const f = new Decimal(fee);
   return side === "BUY" ? n.plus(f) : n.minus(f);
+}
+
+/**
+ * Bir sembol için satışa uygun coin miktarını hesaplar (`eldeki - açık satış emirleri`, >= 0).
+ */
+export function calcAvailableSellQty(
+  heldQuantity: string | null | undefined,
+  openSellQuantities: string[]
+): { held: Decimal; reserved: Decimal; available: Decimal } {
+  let held = new Decimal(0);
+  if (heldQuantity) {
+    try {
+      const parsed = new Decimal(heldQuantity);
+      if (parsed.isFinite() && parsed.gt(0)) held = parsed;
+    } catch {
+      /* geçersiz değer */
+    }
+  }
+  let reserved = new Decimal(0);
+  for (const raw of openSellQuantities) {
+    try {
+      const q = new Decimal(raw);
+      if (q.isFinite() && q.gt(0)) reserved = reserved.plus(q);
+    } catch {
+      /* geçersiz değer */
+    }
+  }
+  const diff = held.minus(reserved);
+  return {
+    held,
+    reserved,
+    available: diff.gt(0) ? diff : new Decimal(0),
+  };
 }
 
 /** Açık LIMIT BUY emirlerinde ayrılmış tutarı hesaplar (`cash - available_cash`). */
