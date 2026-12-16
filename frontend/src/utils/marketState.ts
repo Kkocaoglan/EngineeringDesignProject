@@ -7,6 +7,10 @@ export type MarketRow = {
   spread: string | null;
   received_at: string | null;
   tradeable: boolean;
+  step_size?: string | null;
+  min_qty?: string | null;
+  min_notional?: string | null;
+  fee_rate?: string | null;
 };
 
 export type QuoteInput = {
@@ -81,7 +85,13 @@ export function mergeMarketRows(rows: MarketRow[], prev: CoinRow[]): CoinRow[] {
       const existingTs = Date.parse(existing.received_at);
       const rowTs = r.received_at ? Date.parse(r.received_at) : -Infinity;
       if (!Number.isNaN(existingTs) && (Number.isNaN(rowTs) || existingTs > rowTs)) {
-        return existing;
+        return {
+          ...existing,
+          step_size: r.step_size ?? existing.step_size ?? null,
+          min_qty: r.min_qty ?? existing.min_qty ?? null,
+          min_notional: r.min_notional ?? existing.min_notional ?? null,
+          fee_rate: r.fee_rate ?? existing.fee_rate ?? null,
+        };
       }
     }
     return { ...r, dir: existing?.dir ?? null, tick: existing?.tick ?? 0 };

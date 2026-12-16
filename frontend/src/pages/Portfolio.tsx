@@ -14,7 +14,7 @@ import {
 const API_BASE = "/api";
 const DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "SOLUSDT"];
 
-type MarketSymbol = { symbol: string };
+type MarketSymbol = { symbol: string; step_size?: string | null };
 
 const COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#65a30d", "#475569"];
 
@@ -72,10 +72,6 @@ async function apiGet<T>(path: string): Promise<T> {
 }
 
 /* ---------- Biçimlendirme ve pozisyon yardımcıları ---------- */
-function isDust(p: Position) {
-  return isDustPosition(p.symbol, p.quantity);
-}
-
 function hasQuantity(p: Position) {
   try {
     return new Decimal(p.quantity).gt(0);
@@ -133,6 +129,7 @@ export default function Portfolio() {
   const [history, setHistory] = useState<EquityPoint[]>([]);
   const [histError, setHistError] = useState("");
   const [symbols, setSymbols] = useState<string[]>(DEFAULT_SYMBOLS);
+  const [stepSizes, setStepSizes] = useState<Record<string, string>>({});
   const [symbol, setSymbol] = useState("BTCUSDT");
   const [candleError, setCandleError] = useState("");
   const chartRef = useRef<HTMLDivElement>(null);
@@ -145,6 +142,11 @@ export default function Portfolio() {
       .then((rows) => {
         if (alive && Array.isArray(rows) && rows.length > 0) {
           setSymbols(rows.map((r) => r.symbol));
+          const steps: Record<string, string> = {};
+          for (const r of rows) {
+            if (r.step_size) steps[r.symbol] = r.step_size;
+          }
+          setStepSizes(steps);
         }
       })
       .catch(() => {
@@ -318,7 +320,10 @@ export default function Portfolio() {
   }, [symbol]);
 
   const openPositions = useMemo(() => (pf ? pf.positions.filter(hasQuantity) : []), [pf]);
-  const dustPositions = useMemo(() => openPositions.filter(isDust), [openPositions]);
+  const dustPositions = useMemo(
+    () => openPositions.filter((p) => isDustPosition(p.quantity, stepSizes[p.symbol])),
+    [openPositions, stepSizes]
+  );
 
   // Grafik için sayıya çevrilir (sadece çizim)
   const pieSlices = useMemo(() => {
@@ -412,7 +417,7 @@ export default function Portfolio() {
                   <tr key={p.symbol}>
                     <td>
                       <strong>{p.symbol.replace("USDT", "/USDT")}</strong>
-                      {isDust(p) && (
+                      {isDustPosition(p.quantity, stepSizes[p.symbol]) && (
                         <span
                           title={
                             en

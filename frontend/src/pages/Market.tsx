@@ -25,7 +25,6 @@ import {
   type MarketRow,
 } from "../utils/marketState";
 import {
-  STEP_SIZES,
   buildOrderPayload,
   calcPreview,
   digitsOf,
@@ -69,9 +68,10 @@ async function submitOrder(body: object, key: string, onChecking: () => void): P
       const data = await res.json().catch(() => null);
       if (res.ok) return { ok: true, data: data as OrderOk };
       if (res.status < 500) {
-        // 4xx kesin sonuçtur, tekrar denenmez
-        const code = (data as { error?: { code?: string } } | null)?.error?.code ?? "UNKNOWN";
-        return { ok: false, code, message: getOrderErrorMessage(code) };
+        // 4xx kesin sonuçtur, tekrar denenmez; backend'in ayrıntılı mesajı önceliklidir (#73)
+        const errObj = (data as { error?: { code?: string; message?: string } } | null)?.error;
+        const code = errObj?.code ?? "UNKNOWN";
+        return { ok: false, code, message: getOrderErrorMessage(code, errObj?.message) };
       }
       // 5xx: aşağıda aynı anahtarla tekrar denenir
     } catch {
@@ -271,13 +271,19 @@ export default function Market() {
         ? targetPriceValidation.normalized
         : null;
   const reservedCash = calcReservedCash(user?.cash, user?.available_cash);
+  const hasExchangeRules = Boolean(selectedCoin?.step_size && selectedCoin?.fee_rate);
   const preview =
-    selectedCoin && previewPrice !== null
+    selectedCoin && previewPrice !== null && hasExchangeRules
       ? calcPreview(
           effectiveSide,
           previewPrice,
           quantity,
-          STEP_SIZES[selectedCoin.symbol] ?? "0.00001",
+          {
+            stepSize: selectedCoin.step_size,
+            minQty: selectedCoin.min_qty,
+            minNotional: selectedCoin.min_notional,
+            feeRate: selectedCoin.fee_rate,
+          },
           cash
         )
       : null;
@@ -308,6 +314,8 @@ export default function Market() {
       (needsLiveMarket && (!isLive || !isSelectedTradeable)) ||
       !preview ||
       preview.tooSmall ||
+      preview.belowMinQty ||
+      preview.belowMinNotional ||
       preview.insufficient ||
       !selectedCoin ||
       previewPrice === null
@@ -694,8 +702,22 @@ export default function Market() {
                   </p>
                 )}
                 {preview.tooSmall && (
-                  <p className="order-error">
+                  <p className="order-error" role="alert">
                     {en ? "Quantity is below minimum step size." : "Miktar, en küçük adım değerinin altında."}
+                  </p>
+                )}
+                {preview.belowMinQty && preview.minQty !== null && (
+                  <p className="order-error" role="alert">
+                    {en
+                      ? `Minimum order quantity is ${preview.minQty.toFixed()}.`
+                      : `En az emir miktarı ${preview.minQty.toFixed()} olmalıdır.`}
+                  </p>
+                )}
+                {preview.belowMinNotional && preview.minNotional !== null && (
+                  <p className="order-error" role="alert">
+                    {en
+                      ? `Order total must be at least ${preview.minNotional.toFixed()} USDT.`
+                      : `Emir tutarı en az ${preview.minNotional.toFixed()} USDT olmalıdır.`}
                   </p>
                 )}
                 {preview.insufficient && (
@@ -725,6 +747,8 @@ export default function Market() {
                 (orderType === "MARKET" && (!isLive || !isSelectedTradeable)) ||
                 !preview ||
                 preview.tooSmall ||
+                preview.belowMinQty ||
+                preview.belowMinNotional ||
                 preview.insufficient
               }
             >

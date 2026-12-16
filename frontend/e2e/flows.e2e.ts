@@ -75,6 +75,7 @@ type MockState = {
   failFirstDepositWith502: boolean;
   failFirstOrderWith502: boolean;
   forceInsufficientFunds422: boolean;
+  forceFilterViolationMessage: string | null;
 };
 
 function createInitialState(): MockState {
@@ -100,6 +101,7 @@ function createInitialState(): MockState {
     failFirstDepositWith502: false,
     failFirstOrderWith502: false,
     forceInsufficientFunds422: false,
+    forceFilterViolationMessage: null,
   };
 }
 
@@ -491,6 +493,10 @@ async function setupMockApi(page: Page, state: MockState) {
             spread: "10.00000000",
             received_at: "2026-10-23T12:00:00.000Z",
             tradeable: state.tradeable,
+            step_size: "0.00001000",
+            min_qty: "0.00001000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
           },
           {
             symbol: "ETHUSDT",
@@ -499,6 +505,10 @@ async function setupMockApi(page: Page, state: MockState) {
             spread: "1.00000000",
             received_at: "2026-10-23T12:00:00.000Z",
             tradeable: state.tradeable,
+            step_size: "0.00010000",
+            min_qty: "0.00010000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
           },
         ]),
       });
@@ -562,6 +572,17 @@ async function setupMockApi(page: Page, state: MockState) {
           contentType: "application/json",
           body: JSON.stringify({
             error: { code: "INSUFFICIENT_FUNDS", message: "Yetersiz bakiye." },
+          }),
+        });
+        return;
+      }
+
+      if (state.forceFilterViolationMessage) {
+        await route.fulfill({
+          status: 422,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: { code: "FILTER_VIOLATION", message: state.forceFilterViolationMessage },
           }),
         });
         return;
@@ -1052,6 +1073,10 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
             spread: null,
             received_at: null,
             tradeable: false,
+            step_size: "0.00001000",
+            min_qty: "0.00001000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
           },
           {
             symbol: "ETHUSDT",
@@ -1060,6 +1085,10 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
             spread: null,
             received_at: null,
             tradeable: false,
+            step_size: "0.00010000",
+            min_qty: "0.00010000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
           },
         ]),
       });
@@ -1129,6 +1158,10 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
             spread: "10.00000000",
             received_at: "2026-10-23T12:00:00.000Z",
             tradeable: true,
+            step_size: "0.00001000",
+            min_qty: "0.00001000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
           },
           {
             symbol: "ETHUSDT",
@@ -1137,6 +1170,10 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
             spread: "1.00000000",
             received_at: "2026-10-23T12:00:00.000Z",
             tradeable: true,
+            step_size: "0.00010000",
+            min_qty: "0.00010000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
           },
         ]),
       });
@@ -1168,6 +1205,10 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
             spread: "10.00000000",
             received_at: "2026-10-23T12:00:00.000Z",
             tradeable: false,
+            step_size: "0.00001000",
+            min_qty: "0.00001000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
           },
         ]),
       });
@@ -1228,6 +1269,10 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
             spread: "10.00000000",
             received_at: sameTs,
             tradeable: false,
+            step_size: "0.00001000",
+            min_qty: "0.00001000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
           },
         ]),
       });
@@ -1423,5 +1468,36 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(notice).toContainText("Canlı bağlantı aktif");
     await expect(btcRow).not.toContainText("Bağlantı yok");
     await expect(submitBtn).toBeEnabled();
+  });
+
+  test("Akış 17 (#73): min_notional altındaki miktarda buton kilitli ve uyarı görünür; sunucu hata mesajı gösterilir", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("cell", { name: /BTC\/USDT/ })).toBeVisible();
+
+    const qtyInput = page.locator("#order-quantity");
+    const submitBtn = page.getByRole("button", { name: "Emri ver" });
+
+    // 1) step_size (0.00001) üstünde ama min_notional (5 USDT) altında (~2.00 USDT)
+    await qtyInput.fill("0.00002");
+    await expect(page.getByText("Emir tutarı en az 5 USDT olmalıdır.")).toBeVisible();
+    await expect(submitBtn).toBeDisabled();
+
+    // 2) min_notional üstünde (~10.00 USDT) uyarı kalkar ve buton açılır
+    await qtyInput.fill("0.0001");
+    await expect(page.getByText("Emir tutarı en az 5 USDT olmalıdır.")).toHaveCount(0);
+    await expect(submitBtn).toBeEnabled();
+
+    // 3) Backend ayrıntılı FILTER_VIOLATION error.message döndüğünde genel mesaj yerine onu gösterir
+    state.forceFilterViolationMessage = "Emir tutarı en az 10 USDT olmalı (sunucu kuralı).";
+    await submitBtn.click();
+    await expect(
+      page.getByText("Emir tutarı en az 10 USDT olmalı (sunucu kuralı).")
+    ).toBeVisible();
   });
 });

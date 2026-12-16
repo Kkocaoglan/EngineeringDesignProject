@@ -7,8 +7,36 @@ import {
   floorToStep,
   formatOrderSuccess,
   getOrderErrorMessage,
-  STEP_SIZES,
+  type ExchangeRules,
 } from "./orderPreview";
+
+const BTC_RULES: ExchangeRules = {
+  stepSize: "0.00001000",
+  minQty: "0.00001000",
+  minNotional: "5.00000000",
+  feeRate: "0.00100000",
+};
+
+const ETH_RULES: ExchangeRules = {
+  stepSize: "0.00010000",
+  minQty: "0.00010000",
+  minNotional: "5.00000000",
+  feeRate: "0.00100000",
+};
+
+const BNB_RULES: ExchangeRules = {
+  stepSize: "0.00100000",
+  minQty: "0.00100000",
+  minNotional: "5.00000000",
+  feeRate: "0.00100000",
+};
+
+const XRP_RULES: ExchangeRules = {
+  stepSize: "0.10000000",
+  minQty: "0.10000000",
+  minNotional: "5.00000000",
+  feeRate: "0.00100000",
+};
 
 describe("floorToStep (adım yuvarlama)", () => {
   it("adımın tam katı olan miktarı değiştirmez", () => {
@@ -27,9 +55,9 @@ describe("floorToStep (adım yuvarlama)", () => {
   });
 });
 
-describe("calcPreview (decimal.js emir önizlemesi)", () => {
-  it("alışta komisyon, toplam tutar, kalan bakiye ve maxQty değerlerini hassasiyetle hesaplar", () => {
-    const p = calcPreview("BUY", "100010.00", "0.01", STEP_SIZES.BTCUSDT, "10000.00");
+describe("calcPreview (decimal.js emir önizlemesi ve backend borsa kuralları #73)", () => {
+  it("alışta komisyon, toplam tutar, kalan bakiye ve maxQty değerlerini backend kurallarıyla hesaplar", () => {
+    const p = calcPreview("BUY", "100010.00", "0.01", BTC_RULES, "10000.00");
     expect(p).not.toBeNull();
     expect(p!.qty.toFixed(5)).toBe("0.01000");
     expect(p!.fee.toFixed(4)).toBe("1.0001");
@@ -38,11 +66,13 @@ describe("calcPreview (decimal.js emir önizlemesi)", () => {
     expect(p!.insufficient).toBe(false);
     expect(p!.rounded).toBe(false);
     expect(p!.tooSmall).toBe(false);
+    expect(p!.belowMinNotional).toBe(false);
+    expect(p!.belowMinQty).toBe(false);
     expect(p!.dec).toBe(5);
   });
 
   it("satışta toplamdan komisyonu düşer ve nakit bakiye kontrolü uygulamaz", () => {
-    const p = calcPreview("SELL", "2500.00", "2", STEP_SIZES.ETHUSDT, "0");
+    const p = calcPreview("SELL", "2500.00", "2", ETH_RULES, "0");
     expect(p).not.toBeNull();
     expect(p!.fee.toFixed(4)).toBe("5.0000");
     expect(p!.total.toFixed(2)).toBe("4995.00");
@@ -52,7 +82,7 @@ describe("calcPreview (decimal.js emir önizlemesi)", () => {
   });
 
   it("adım katı olmayan girişi aşağı yuvarlar ve rounded bayrağını true yapar", () => {
-    const p = calcPreview("BUY", "500", "1.23456", STEP_SIZES.BNBUSDT, "10000");
+    const p = calcPreview("BUY", "500", "1.23456", BNB_RULES, "10000");
     expect(p).not.toBeNull();
     expect(p!.qty.toFixed(3)).toBe("1.234");
     expect(p!.rounded).toBe(true);
@@ -60,14 +90,39 @@ describe("calcPreview (decimal.js emir önizlemesi)", () => {
   });
 
   it("en küçük adımın altındaki miktar için tooSmall true döner", () => {
-    const p = calcPreview("BUY", "0.50", "0.05", STEP_SIZES.XRPUSDT, "1000");
+    const p = calcPreview("BUY", "0.50", "0.05", XRP_RULES, "1000");
     expect(p).not.toBeNull();
     expect(p!.qty.toFixed()).toBe("0");
     expect(p!.tooSmall).toBe(true);
   });
 
+  it("min_notional altındaki tutarda belowMinNotional true, üstünde false döner (#73)", () => {
+    const low = calcPreview("BUY", "100010.00", "0.00002", BTC_RULES, "10000");
+    expect(low).not.toBeNull();
+    expect(low!.tooSmall).toBe(false);
+    expect(low!.belowMinNotional).toBe(true);
+    expect(low!.minNotional?.toFixed()).toBe("5");
+
+    const ok = calcPreview("BUY", "100010.00", "0.00005", BTC_RULES, "10000");
+    expect(ok).not.toBeNull();
+    expect(ok!.belowMinNotional).toBe(false);
+  });
+
+  it("min_qty altındaki miktarda belowMinQty true döner ve özel fee_rate uygulanır (#73)", () => {
+    const customRules: ExchangeRules = {
+      stepSize: "0.01000000",
+      minQty: "1.00000000",
+      minNotional: "5.00000000",
+      feeRate: "0.00200000",
+    };
+    const lowQty = calcPreview("BUY", "100", "0.5", customRules, "10000");
+    expect(lowQty).not.toBeNull();
+    expect(lowQty!.belowMinQty).toBe(true);
+    expect(lowQty!.fee.toFixed(4)).toBe("0.1000");
+  });
+
   it("toplam tutar nakdi aşıyorsa insufficient true ve kalan bakiye negatif olur", () => {
-    const p = calcPreview("BUY", "100000", "0.2", STEP_SIZES.BTCUSDT, "10000");
+    const p = calcPreview("BUY", "100000", "0.2", BTC_RULES, "10000");
     expect(p).not.toBeNull();
     expect(p!.insufficient).toBe(true);
     expect(p!.remaining!.lt(0)).toBe(true);
@@ -76,27 +131,35 @@ describe("calcPreview (decimal.js emir önizlemesi)", () => {
   it("hesaplanan maxQty ile verilen alış emri komisyon dahil bakiyeyi asla aşmaz", () => {
     const cash = "10000";
     const price = "99999.99";
-    const step = STEP_SIZES.BTCUSDT;
-    const p = calcPreview("BUY", price, "0.01", step, cash);
+    const p = calcPreview("BUY", price, "0.01", BTC_RULES, cash);
     expect(p).not.toBeNull();
 
-    const maxCheck = calcPreview("BUY", price, p!.maxQty!.toFixed(p!.dec), step, cash);
+    const maxCheck = calcPreview("BUY", price, p!.maxQty!.toFixed(p!.dec), BTC_RULES, cash);
     expect(maxCheck).not.toBeNull();
     expect(maxCheck!.insufficient).toBe(false);
     expect(maxCheck!.total.lte(new Decimal(cash))).toBe(true);
   });
 
-  it("geçersiz, boş, sıfır veya negatif değerlerde null döner", () => {
-    expect(calcPreview("BUY", "100", "", "0.01", "1000")).toBeNull();
-    expect(calcPreview("BUY", "100", "abc", "0.01", "1000")).toBeNull();
-    expect(calcPreview("BUY", "100", "0", "0.01", "1000")).toBeNull();
-    expect(calcPreview("BUY", "100", "-1", "0.01", "1000")).toBeNull();
-    expect(calcPreview("BUY", "0", "1", "0.01", "1000")).toBeNull();
+  it("geçersiz, boş, sıfır, negatif değerlerde veya eksik borsa kurallarında null döner", () => {
+    const rules: ExchangeRules = { stepSize: "0.01", feeRate: "0.001" };
+    expect(calcPreview("BUY", "100", "", rules, "1000")).toBeNull();
+    expect(calcPreview("BUY", "100", "abc", rules, "1000")).toBeNull();
+    expect(calcPreview("BUY", "100", "0", rules, "1000")).toBeNull();
+    expect(calcPreview("BUY", "100", "-1", rules, "1000")).toBeNull();
+    expect(calcPreview("BUY", "0", "1", rules, "1000")).toBeNull();
+    expect(calcPreview("BUY", "100", "1", { stepSize: null, feeRate: "0.001" }, "1000")).toBeNull();
+    expect(calcPreview("BUY", "100", "1", { stepSize: "0.01", feeRate: null }, "1000")).toBeNull();
   });
 });
 
 describe("emir hata eşleme, basamak ve başarı metni", () => {
-  it("bilinen hata kodlarını Türkçe mesaja çevirir, bilinmeyende varsayılan döner", () => {
+  it("sunucu error.message varsa onu önceliklendirir, yoksa koda göre Türkçe mesaj döner (#73)", () => {
+    expect(
+      getOrderErrorMessage("FILTER_VIOLATION", "Emir tutarı en az 5 USDT olmalıdır.")
+    ).toBe("Emir tutarı en az 5 USDT olmalıdır.");
+    expect(getOrderErrorMessage("FILTER_VIOLATION", "   ")).toBe(
+      "Miktar veya tutar borsa kurallarına uymuyor."
+    );
     expect(getOrderErrorMessage("INSUFFICIENT_FUNDS")).toBe("Yetersiz bakiye.");
     expect(getOrderErrorMessage("QUOTE_STALE")).toContain("Canlı fiyat alınamıyor");
     expect(getOrderErrorMessage("UNKNOWN_CODE")).toBe("Emir reddedildi.");

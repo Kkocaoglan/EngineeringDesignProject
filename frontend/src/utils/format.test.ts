@@ -52,16 +52,17 @@ describe("signClass (K/Z renk sınıfı)", () => {
 
 describe("isDustPosition (satılamayan kırıntı tespiti)", () => {
   it("miktar sıfırdan büyük ama adımın altındaysa true, adım veya üstündeyse false döner", () => {
-    expect(isDustPosition("BTCUSDT", "0.000009")).toBe(true);
-    expect(isDustPosition("BTCUSDT", "0.00001")).toBe(false);
-    expect(isDustPosition("XRPUSDT", "0.05")).toBe(true);
-    expect(isDustPosition("XRPUSDT", "0.1")).toBe(false);
+    expect(isDustPosition("0.000009", "0.00001000")).toBe(true);
+    expect(isDustPosition("0.00001", "0.00001000")).toBe(false);
+    expect(isDustPosition("0.05", "0.10000000")).toBe(true);
+    expect(isDustPosition("0.1", "0.10000000")).toBe(false);
   });
 
-  it("sıfır miktar, negatif değer veya bilinmeyen sembolde false döner", () => {
-    expect(isDustPosition("BTCUSDT", "0")).toBe(false);
-    expect(isDustPosition("BTCUSDT", "-0.000001")).toBe(false);
-    expect(isDustPosition("UNKNOWN", "0.000001")).toBe(false);
+  it("sıfır miktar, negatif değer veya eksik step_size durumunda false döner", () => {
+    expect(isDustPosition("0", "0.00001000")).toBe(false);
+    expect(isDustPosition("-0.000001", "0.00001000")).toBe(false);
+    expect(isDustPosition("0.000001", null)).toBe(false);
+    expect(isDustPosition("0.000001", undefined)).toBe(false);
   });
 });
 

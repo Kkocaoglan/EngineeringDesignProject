@@ -1,5 +1,4 @@
 import Decimal from "decimal.js";
-import { STEP_SIZES } from "./orderPreview";
 
 const MAX_TRANSFER_AMOUNT = new Decimal("1000000");
 
@@ -47,12 +46,12 @@ export function signClass(s: string): string {
 }
 
 /** Satılamayan kırıntı: miktar > 0 ama borsa adımının (stepSize) altında. */
-export function isDustPosition(symbol: string, quantity: string): boolean {
-  const step = STEP_SIZES[symbol];
-  if (!step) return false;
+export function isDustPosition(quantity: string, stepSize?: string | null): boolean {
+  if (!stepSize) return false;
   try {
     const q = new Decimal(quantity);
-    return q.gt(0) && q.lt(step);
+    const step = new Decimal(stepSize);
+    return step.gt(0) && q.gt(0) && q.lt(step);
   } catch {
     return false;
   }

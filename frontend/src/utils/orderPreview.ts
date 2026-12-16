@@ -1,15 +1,5 @@
 import Decimal from "decimal.js";
 
-export const COMMISSION_RATE = "0.001"; // yüzde 0,1 (sözleşme örneğiyle uyumlu)
-
-export const STEP_SIZES: Record<string, string> = {
-  BTCUSDT: "0.00001",
-  ETHUSDT: "0.0001",
-  BNBUSDT: "0.001",
-  SOLUSDT: "0.001",
-  XRPUSDT: "0.1",
-};
-
 // Fiyatın ekranda kaç basamakla gösterileceği (varsayılan 2)
 export const PRICE_DIGITS: Record<string, number> = { XRPUSDT: 4 };
 
@@ -35,7 +25,10 @@ export const ORDER_ERROR_MESSAGES: Record<string, string> = {
   VALIDATION_ERROR: "Girilen değer geçersiz.",
 };
 
-export function getOrderErrorMessage(code: string): string {
+export function getOrderErrorMessage(code: string, serverMessage?: string | null): string {
+  if (typeof serverMessage === "string" && serverMessage.trim() !== "") {
+    return serverMessage.trim();
+  }
   return ORDER_ERROR_MESSAGES[code] ?? "Emir reddedildi.";
 }
 
@@ -45,9 +38,21 @@ export function floorToStep(v: Decimal, step: Decimal): Decimal {
 
 export type OrderType = "MARKET" | "LIMIT" | "STOP";
 
+export type ExchangeRules = {
+  stepSize?: string | null;
+  minQty?: string | null;
+  minNotional?: string | null;
+  feeRate?: string | null;
+};
+
 export type OrderPreview = {
   qty: Decimal;
+  notional: Decimal;
   tooSmall: boolean;
+  belowMinQty: boolean;
+  belowMinNotional: boolean;
+  minQty: Decimal | null;
+  minNotional: Decimal | null;
   rounded: boolean;
   fee: Decimal;
   total: Decimal;
@@ -61,15 +66,17 @@ export function calcPreview(
   side: "BUY" | "SELL",
   price: string,
   quantity: string,
-  stepSize: string,
-  cash: string | null,
-  commissionRate: string = COMMISSION_RATE
+  rules: ExchangeRules,
+  cash: string | null
 ): OrderPreview | null {
+  if (!rules.stepSize || !rules.feeRate) return null;
   try {
     const p = new Decimal(price);
     const rawQty = new Decimal(quantity);
-    const step = new Decimal(stepSize);
-    const rate = new Decimal(commissionRate);
+    const step = new Decimal(rules.stepSize);
+    const rate = new Decimal(rules.feeRate);
+    const minQty = rules.minQty ? new Decimal(rules.minQty) : null;
+    const minNotional = rules.minNotional ? new Decimal(rules.minNotional) : null;
     if (
       !p.isFinite() ||
       !rawQty.isFinite() ||
@@ -78,7 +85,9 @@ export function calcPreview(
       p.lte(0) ||
       rawQty.lte(0) ||
       step.lte(0) ||
-      rate.lt(0)
+      rate.lt(0) ||
+      (minQty !== null && (!minQty.isFinite() || minQty.lt(0))) ||
+      (minNotional !== null && (!minNotional.isFinite() || minNotional.lt(0)))
     ) {
       return null;
     }
@@ -99,9 +108,18 @@ export function calcPreview(
       insufficient = total.gt(balance);
     }
 
+    const tooSmall = qty.lte(0);
+    const belowMinQty = !tooSmall && minQty !== null && qty.lt(minQty);
+    const belowMinNotional = !tooSmall && minNotional !== null && notional.lt(minNotional);
+
     return {
       qty,
-      tooSmall: qty.lte(0),
+      notional,
+      tooSmall,
+      belowMinQty,
+      belowMinNotional,
+      minQty,
+      minNotional,
       rounded: !qty.eq(rawQty),
       fee,
       total,
