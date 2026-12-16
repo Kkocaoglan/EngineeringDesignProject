@@ -21,6 +21,76 @@ export default function Landing() {
 
   return (
     <section className="landing-page">
+      <div className="landing-floating-coins" aria-hidden="true">
+        <svg className="landing-orbit-svg" viewBox="0 0 1440 720" preserveAspectRatio="none">
+          <path
+            d="M -40 480 Q 340 270 720 390 T 1480 280"
+            fill="none"
+            stroke="rgba(240, 135, 38, 0.14)"
+            strokeWidth="1.2"
+          />
+          <path
+            d="M -40 170 Q 420 290 880 150 T 1480 220"
+            fill="none"
+            stroke="rgba(217, 59, 22, 0.1)"
+            strokeWidth="1"
+          />
+        </svg>
+
+        <span className="landing-spark landing-spark-1" />
+        <span className="landing-spark landing-spark-2" />
+        <span className="landing-spark landing-spark-3" />
+        <span className="landing-spark landing-spark-4" />
+        <span className="landing-spark landing-spark-5" />
+
+        {/* BTC */}
+        <svg className="landing-coin landing-coin-btc" viewBox="0 0 64 64" fill="none">
+          <path
+            d="M44.2 27.6c.6-4.1-2.5-6.3-6.8-7.8l1.4-5.6-3.4-.8-1.4 5.4c-.9-.2-1.8-.4-2.7-.6l1.4-5.5-3.4-.8-1.4 5.6c-.7-.2-1.5-.3-2.2-.5l-4.7-1.2-.9 3.6s2.5.6 2.5.6c1.4.3 1.6 1.3 1.6 2l-1.6 6.4c.1 0 .2.1.3.1l-.3-.1-2.2 9c-.2.4-.6 1-1.6.8 0 0-2.5-.6-2.5-.6l-1.7 3.9 4.4 1.1c.8.2 1.6.4 2.4.6l-1.4 5.7 3.4.8 1.4-5.6c.9.3 1.8.5 2.7.7l-1.4 5.5 3.4.8 1.4-5.7c5.8 1.1 10.2.7 12-4.6 1.5-4.2-.1-6.7-3.1-8.3 2.2-.5 3.9-2 4.3-5.1zm-7.8 10.9c-1.1 4.2-8.2 1.9-10.5 1.4l1.9-7.5c2.3.6 9.7 1.7 8.6 6.1zm1-11c-1 3.8-6.9 1.9-8.8 1.4l1.7-6.8c1.9.5 8.1 1.4 7.1 5.4z"
+            fill="currentColor"
+          />
+        </svg>
+
+        {/* XRP */}
+        <svg className="landing-coin landing-coin-xrp" viewBox="0 0 64 64" fill="none">
+          <path
+            d="M14 14h7.2l10.8 10.9L42.8 14H50L35.6 28.5a5.1 5.1 0 0 1-7.2 0L14 14zm36 36h-7.2L32 39.1 21.2 50H14l14.4-14.5a5.1 5.1 0 0 1 7.2 0L50 50z"
+            fill="currentColor"
+          />
+        </svg>
+
+        {/* SOL */}
+        <svg className="landing-coin landing-coin-sol" viewBox="0 0 64 64" fill="none">
+          <path
+            d="M16.5 41.5a2 2 0 0 1 1.4-.6h33.2c.9 0 1.3 1.1.7 1.7l-6.6 6.6a2 2 0 0 1-1.4.6H10.6c-.9 0-1.3-1.1-.7-1.7l6.6-6.6zm0-26a2 2 0 0 1 1.4-.6h33.2c.9 0 1.3 1.1.7 1.7l-6.6 6.6a2 2 0 0 1-1.4.6H10.6c-.9 0-1.3-1.1-.7-1.7l6.6-6.6zm28.7 13a2 2 0 0 0-1.4-.6H10.6c-.9 0-1.3 1.1-.7 1.7l6.6 6.6a2 2 0 0 0 1.4.6h33.2c.9 0 1.3-1.1.7-1.7l-6.6-6.6z"
+            fill="currentColor"
+          />
+        </svg>
+
+        {/* ETH */}
+        <svg className="landing-coin landing-coin-eth" viewBox="0 0 64 64" fill="none">
+          <path d="M32 6L16 32.5 32 42l16-9.5L32 6z" fill="currentColor" fillOpacity="0.92" />
+          <path d="M32 6v36l16-9.5L32 6z" fill="currentColor" fillOpacity="0.65" />
+          <path d="M32 45.2L16 35.7 32 58l16-22.3-16 9.5z" fill="currentColor" fillOpacity="0.88" />
+        </svg>
+
+        {/* BNB */}
+        <svg className="landing-coin landing-coin-bnb" viewBox="0 0 64 64" fill="none">
+          <path
+            d="M32 10l9.6 9.6-5.5 5.5L32 21l-4.1 4.1-5.5-5.5L32 10zm-16.5 16.5L21 32l-5.5 5.5L10 32l5.5-5.5zm33 0L54 32l-5.5 5.5L43 32l5.5-5.5zM32 26.5L37.5 32 32 37.5 26.5 32 32 26.5zm0 27.5l-9.6-9.6 5.5-5.5L32 43l4.1-4.1 5.5 5.5L32 54z"
+            fill="currentColor"
+          />
+        </svg>
+
+        {/* USDT */}
+        <svg className="landing-coin landing-coin-usdt" viewBox="0 0 64 64" fill="none">
+          <circle cx="32" cy="32" r="24" stroke="currentColor" strokeWidth="2.5" strokeOpacity="0.55" />
+          <path
+            d="M20 21h24v5.2h-9.2v4.6c5.8.3 10.2 1.6 10.2 3.2s-4.4 2.9-10.2 3.2V47h-5.6v-9.8c-5.8-.3-10.2-1.6-10.2-3.2s4.4-2.9 10.2-3.2v-4.6H20V21zm12 13.7c5.2 0 9.4-.8 9.4-1.7s-4.2-1.7-9.4-1.7-9.4.8-9.4 1.7 4.2 1.7 9.4 1.7z"
+            fill="currentColor"
+          />
+        </svg>
+      </div>
       <div className="landing-ember-arc" aria-hidden="true">
         <svg viewBox="0 0 1440 520" preserveAspectRatio="none">
           <defs>
