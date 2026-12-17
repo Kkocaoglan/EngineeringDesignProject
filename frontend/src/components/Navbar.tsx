@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/languageContextDef";
 import { useMarketSource } from "../hooks/useLiveStream";
-import { calcReservedCash, formatMoney } from "../utils/format";
+import { calcReservedCash, formatMoney, formatUserDisplayName } from "../utils/format";
 import { WalletModal } from "./WalletModal";
 
 function formatCash(val?: string) {
@@ -66,7 +66,7 @@ export const Navbar: FC = () => {
             <img
               src="/logo.png"
               alt=""
-              width={34}
+              width={54}
               height={34}
               className="navbar-brand-logo"
             />
@@ -110,8 +110,12 @@ export const Navbar: FC = () => {
           {user ? (
             <>
               <div className="navbar-user-pill">
-                <span className="navbar-user-email" title={user.email}>
-                  {user.email}
+                <span
+                  className="navbar-user-email"
+                  data-testid="navbar-user-display"
+                  title={formatUserDisplayName(user)}
+                >
+                  {formatUserDisplayName(user)}
                 </span>
                 <span className="navbar-divider">|</span>
                 <strong className="navbar-cash">
