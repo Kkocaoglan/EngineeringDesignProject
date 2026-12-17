@@ -22,6 +22,7 @@ export class ApiError extends Error {
 export const ERROR_MESSAGES: Record<string, string> = {
   INVALID_CREDENTIALS: "E-posta veya şifre hatalı.",
   EMAIL_TAKEN: "Bu e-posta adresiyle kayıtlı bir hesap zaten var.",
+  USERNAME_TAKEN: "Bu kullanıcı adı zaten kullanımda.",
   NOT_AUTHENTICATED: "Oturum süreniz dolmuş veya giriş yapmadınız.",
   INSUFFICIENT_FUNDS: "İşlem için yeterli bakiyeniz yok.",
   INSUFFICIENT_POSITION: "Satış için elinizde yeterli coin yok.",
@@ -158,6 +159,7 @@ export async function postIdempotent<T>(
 export type UserInfo = {
   id: string;
   email: string;
+  username?: string | null;
   cash?: string;
   available_cash?: string;
 };
@@ -197,11 +199,16 @@ export type PriceAlert = AlertEventPayload;
 
 export const api = {
   // Kimlik doğrulama işlemleri
-  register: (email: string, password: string) =>
-    apiFetch<UserInfo>("/auth/register", {
+  register: (email: string, password: string, username?: string) => {
+    const cleanedUsername = username?.trim();
+    const payload = cleanedUsername
+      ? { email, password, username: cleanedUsername }
+      : { email, password };
+    return apiFetch<UserInfo>("/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
-    }),
+      body: JSON.stringify(payload),
+    });
+  },
 
   login: (email: string, password: string) =>
     apiFetch<UserInfo>("/auth/login", {

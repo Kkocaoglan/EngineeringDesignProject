@@ -56,6 +56,7 @@ type AlertMock = {
 type MockState = {
   loggedIn: boolean;
   email: string;
+  username: string | null;
   cash: string;
   availableCash: string;
   netDeposits: string;
@@ -82,6 +83,7 @@ function createInitialState(): MockState {
   return {
     loggedIn: false,
     email: "test@example.com",
+    username: null,
     cash: "10000.00000000",
     availableCash: "10000.00000000",
     netDeposits: "10000.00000000",
@@ -273,13 +275,14 @@ async function setupMockApi(page: Page, state: MockState) {
     }
 
     if (path === "/auth/register" && method === "POST") {
-      const body = JSON.parse(req.postData() ?? "{}") as { email?: string };
+      const body = JSON.parse(req.postData() ?? "{}") as { email?: string; username?: string };
       if (body.email) state.email = body.email;
+      state.username = body.username?.trim() || null;
       state.cash = "10000.00000000";
       await route.fulfill({
         status: 201,
         contentType: "application/json",
-        body: JSON.stringify({ id: "u-1", email: state.email }),
+        body: JSON.stringify({ id: "u-1", email: state.email, username: state.username }),
       });
       return;
     }
@@ -291,7 +294,7 @@ async function setupMockApi(page: Page, state: MockState) {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ id: "u-1", email: state.email }),
+        body: JSON.stringify({ id: "u-1", email: state.email, username: state.username }),
       });
       return;
     }
@@ -319,6 +322,7 @@ async function setupMockApi(page: Page, state: MockState) {
         body: JSON.stringify({
           id: "u-1",
           email: state.email,
+          username: state.username,
           cash: state.cash,
           available_cash: state.availableCash,
         }),
@@ -813,7 +817,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await page.getByRole("button", { name: "Kayıt Ol" }).click();
 
     await expect(page).toHaveURL(/\/market$/);
-    await expect(page.getByText("ogrenci@ornek.edu.tr")).toBeVisible();
+    await expect(page.getByTestId("navbar-user-display")).toHaveText("ogr***@ornek.edu.tr");
     await expect(page.getByText("10,000.00 USDT").first()).toBeVisible();
 
     // Çıkış yapıp tekrar giriş ekranından giriş doğrulaması
@@ -1928,7 +1932,7 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
 
     await page.goto("/market", { waitUntil: "domcontentloaded" });
     await expect(page.getByText(/Veri durumu: Canlı bağlantı aktif/)).toBeVisible();
-    await expect(page.getByText(state.email)).toBeVisible();
+    await expect(page.getByTestId("navbar-user-display")).toHaveText("tes***@example.com");
 
     // 1) SSE CLOSED durumuna düşer -> "Bağlantı hatası" gösterir; sunucu dönünce sayfa yenilemeden otomatik yeniden bağlanır
     streamClosed = true;
@@ -1942,14 +1946,14 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await page.getByRole("button", { name: "Emri ver" }).click();
     await expect(page.getByText(/Emir gerçekleşti: 0\.01 BTCUSDT/)).toBeVisible();
     await expect(page).toHaveURL(/\/market$/);
-    await expect(page.getByText(state.email)).toBeVisible();
+    await expect(page.getByTestId("navbar-user-display")).toHaveText("tes***@example.com");
 
     // 3) /me 401 dönünce kullanıcı oturumdan düşer (artık /market'te değil, Giriş Yap görünür)
     meMode = "401";
     await page.locator("#order-quantity").fill("0.01");
     await page.getByRole("button", { name: "Emri ver" }).click();
     await expect(page).not.toHaveURL(/\/market$/, { timeout: 10000 });
-    await expect(page.getByText(state.email)).toHaveCount(0);
+    await expect(page.getByTestId("navbar-user-display")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Giriş Yap" })).toBeVisible();
   });
 
@@ -2059,7 +2063,173 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(page.getByTestId("candlestick-chart")).toHaveAttribute("data-price-precision", "5");
   });
 
-  test("Akış 24 (#186): Alarm canlı fiyat/uyarı/temizleme, Portföy aralık/ROI/Sat kısayolu ve Emir Geçmişi", async ({
+  test("Akış 24 (#185): Üst bar kullanıcı adı/maskeli e-posta, şifre gücü, EN çeviri ve toast konumu", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    await setupMockApi(page, state);
+
+    // 1) Kayıt formunda şifre gücü ipucu ve zayıf şifre engeli + kullanıcı adıyla kayıt
+    await page.goto("/register", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("password-strength-hint")).toBeVisible();
+    await page.locator("#register-username").fill("trader_185");
+    await page.locator("#register-email").fill("ardakirat@gmail.com");
+    await page.locator("#register-password").fill("12345678");
+    await page.locator("#confirm-password").fill("12345678");
+    await page.getByRole("button", { name: "Kayıt Ol" }).click();
+    await expect(page.getByRole("alert")).toContainText("bir harf");
+
+    await page.locator("#register-password").fill("GucluSifre123");
+    await page.locator("#confirm-password").fill("GucluSifre123");
+    await page.getByRole("button", { name: "Kayıt Ol" }).click();
+    await expect(page).toHaveURL(/\/market$/);
+    await expect(page.getByTestId("navbar-user-display")).toHaveText("trader_185");
+    await expect(page.getByText("ardakirat@gmail.com")).toHaveCount(0);
+
+    // 2) Toast bildirimi sağ altta görünür ve sayfa başlığı/alt başlığının üstüne binmez
+    state.sseAlertTriggered = {
+      id: "a-toast-185",
+      symbol: "BTCUSDT",
+      direction: "ABOVE",
+      price: "100000.00000000",
+      status: "TRIGGERED",
+      created_at: "2026-12-17T09:00:00.000Z",
+      triggered_at: "2026-12-17T09:00:05.000Z",
+      triggered_price: "100010.00000000",
+    };
+    const toast = page.getByTestId("toast-notification").first();
+    await expect(toast).toBeVisible({ timeout: 10000 });
+    const headingBox = await page.locator(".market-heading").boundingBox();
+    const toastBox = await toast.boundingBox();
+    expect(headingBox).not.toBeNull();
+    expect(toastBox).not.toBeNull();
+    expect(toastBox!.y).toBeGreaterThanOrEqual(headingBox!.y + headingBox!.height);
+
+    // 3) EN modda Portföy pasta grafiğinde "Nakit (USDT)" değil "Cash (USDT)" görünür
+    await page.getByRole("button", { name: "EN", exact: true }).click();
+    await page.goto("/portfolio", { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".portfolio-alloc-legend")).toContainText("Cash (USDT)");
+    await expect(page.locator(".portfolio-alloc-legend")).not.toContainText("Nakit (USDT)");
+
+    // 4) EN modda Geçmiş API hatası Türkçe değil İngilizce görünür
+    await page.route("**/api/trades*", async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { code: "INTERNAL_ERROR" } }),
+      });
+    });
+    await page.goto("/history", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Failed to load trade history.")).toBeVisible();
+    await expect(page.getByText("İşlem geçmişi alınamadı.")).toHaveCount(0);
+  });
+
+  test("Akış 25 (#179): Landing SSS akordeonu (aria-controls/TR-EN) ve çoklu SOL ikonunda benzersiz SVG gradient ID", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    await setupMockApi(page, state);
+
+    // 1) Karşılama sayfasında SSS akordeonu aç-kapa + aria-controls + TR/EN geçişi
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Sıkça Sorulan Sorular" })).toBeVisible();
+
+    const firstTrigger = page.locator("#landing-faq-trigger-0");
+    await expect(firstTrigger).toHaveAttribute("aria-expanded", "false");
+    await expect(firstTrigger).toHaveAttribute("aria-controls", "landing-faq-panel-0");
+    await expect(page.locator("#landing-faq-panel-0")).toHaveCount(0);
+
+    await firstTrigger.click();
+    await expect(firstTrigger).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#landing-faq-panel-0")).toBeVisible();
+    await expect(page.locator("#landing-faq-panel-0")).toContainText("10,000 USDT");
+
+    // EN moduna geçince SSS başlığı ve açık panel İngilizce olur
+    await page.getByRole("button", { name: "EN", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Frequently Asked Questions" })).toBeVisible();
+    await expect(page.locator("#landing-faq-panel-0")).toContainText("virtual balance");
+
+    // Tekrar tıklayınca kapanır
+    await firstTrigger.click();
+    await expect(firstTrigger).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#landing-faq-panel-0")).toHaveCount(0);
+    await page.getByRole("button", { name: "TR", exact: true }).click();
+
+    // 2) Piyasa, Açık Emirler ve Alarmlar aynı anda SOLUSDT gösterdiğinde DOM'da duplicate gradient ID oluşmaz
+    state.loggedIn = true;
+    state.openOrders = [
+      {
+        order_id: "o-sol-1",
+        status: "OPEN",
+        type: "LIMIT",
+        side: "BUY",
+        symbol: "SOLUSDT",
+        quantity: "1.00000000",
+        limit_price: "120.00000000",
+        stop_price: null,
+        reject_reason: null,
+        trade_id: null,
+        created_at: "2026-12-17T08:00:00.000Z",
+      },
+    ];
+    state.alerts = [
+      {
+        id: "a-sol-1",
+        symbol: "SOLUSDT",
+        direction: "ABOVE",
+        price: "200.00000000",
+        status: "ACTIVE",
+        created_at: "2026-12-17T08:00:00.000Z",
+        triggered_at: null,
+        triggered_price: null,
+      },
+    ];
+    await page.route("**/api/markets", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: "100000.00000000",
+            ask: "100010.00000000",
+            spread: "10.00000000",
+            received_at: "2026-12-17T08:00:00.000Z",
+            tradeable: true,
+            step_size: "0.00001000",
+            min_qty: "0.00001000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
+          },
+          {
+            symbol: "SOLUSDT",
+            bid: "150.00000000",
+            ask: "150.20000000",
+            spread: "0.20000000",
+            received_at: "2026-12-17T08:00:00.000Z",
+            tradeable: true,
+            step_size: "0.01000000",
+            min_qty: "0.01000000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
+          },
+        ]),
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".market-table-column .market-table tbody tr", { hasText: "SOL/USDT" })).toBeVisible();
+    await expect(page.getByTestId("open-orders-section")).toContainText("SOL/USDT");
+    await expect(page.getByTestId("alerts-section")).toContainText("SOL/USDT");
+
+    const gradientIds = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("svg.coin-icon linearGradient[id]")).map((el) => el.id)
+    );
+    expect(gradientIds.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(gradientIds).size).toBe(gradientIds.length);
+  });
+
+  test("Akış 26 (#186): Alarm canlı fiyat/uyarı/temizleme, Portföy aralık/ROI/Sat kısayolu ve Emir Geçmişi", async ({
     page,
   }) => {
     const state = createInitialState();

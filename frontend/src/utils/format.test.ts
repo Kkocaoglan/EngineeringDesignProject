@@ -7,13 +7,17 @@ import {
   formatMoney,
   formatPrice,
   formatQty,
+  formatUserDisplayName,
   isDustPosition,
   isImmediateAlertTrigger,
+  maskEmail,
   normalizeDecimalInput,
   signClass,
+  validatePasswordStrength,
   validatePositiveDecimalInput,
   validatePriceInput,
   validateTransferAmount,
+  validateUsernameInput,
 } from "./format";
 
 describe("formatMoney (para biçimlendirme)", () => {
@@ -167,5 +171,26 @@ describe("calcReservedCash ve validateTransferAmount (#127)", () => {
     expect(calcPositionRoiPct("100", "2", "-10")?.toFixed(2)).toBe("-5.00");
     expect(calcPositionRoiPct("0", "2", "10")).toBeNull();
     expect(calcPositionRoiPct("100", "0", "10")).toBeNull();
+  });
+
+  it("e-posta maskeleme, kullanıcı adı gösterimi ve şifre gücü doğrulaması çalışır (#185)", () => {
+    expect(maskEmail("ardakirat@gmail.com")).toBe("ard***@gmail.com");
+    expect(maskEmail("ogrenci@ornek.edu.tr")).toBe("ogr***@ornek.edu.tr");
+    expect(maskEmail("ab@x.com")).toBe("a***@x.com");
+    expect(maskEmail("abc@x.com")).toBe("ab***@x.com");
+
+    expect(formatUserDisplayName({ username: "arda_01", email: "ardakirat@gmail.com" })).toBe("arda_01");
+    expect(formatUserDisplayName({ username: null, email: "ardakirat@gmail.com" })).toBe("ard***@gmail.com");
+    expect(formatUserDisplayName({ username: "  ", email: "ardakirat@gmail.com" })).toBe("ard***@gmail.com");
+
+    expect(validateUsernameInput("")).toBeNull();
+    expect(validateUsernameInput("trader_01")).toBeNull();
+    expect(validateUsernameInput("ab")).toContain("3 ile 32");
+    expect(validateUsernameInput("_bad")).toContain("harf veya rakamla");
+
+    expect(validatePasswordStrength("GucluSifre123")).toBeNull();
+    expect(validatePasswordStrength("sadeceharf")).toContain("bir rakam");
+    expect(validatePasswordStrength("12345678")).toContain("bir harf");
+    expect(validatePasswordStrength("abc12", true)).toContain("at least 8 characters");
   });
 });

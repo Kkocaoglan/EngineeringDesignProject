@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError as ClientApiError, api, type OpenOrder, type TransferItem } from "../api/client";
+import { CoinIcon } from "../components/CoinIcon";
 import { useLanguage } from "../context/languageContextDef";
 import { calcTradeTotal, formatMoney, formatQty } from "../utils/format";
 import { digitsOf, getOrderErrorMessage } from "../utils/orderPreview";
@@ -22,13 +23,35 @@ type Trade = {
 
 type TradesPage = { items: Trade[]; next_cursor: string | null };
 
-// docs/api.md → GET /trades hata kodları
-const ERROR_MESSAGES: Record<string, string> = {
-  BAD_CURSOR: "Sayfalama bilgisi geçersiz. Listeyi yenileyip tekrar dene.",
-  NOT_AUTHENTICATED: "Oturumun kapanmış. Lütfen tekrar giriş yap.",
-};
+// docs/api.md → GET /trades hata kodları (#185 TR/EN uyumlu)
+function formatHistoryError(code: string, fallback: "TRADES" | "TRANSFERS", en: boolean): string {
+  if (!code) return "";
+  if (code === "NETWORK") {
+    return en ? "Could not reach the server." : "Sunucuya ulaşılamadı.";
+  }
+  if (code === "BAD_CURSOR") {
+    return en
+      ? "Invalid pagination cursor. Refresh the list and try again."
+      : "Sayfalama bilgisi geçersiz. Listeyi yenileyip tekrar dene.";
+  }
+  if (code === "NOT_AUTHENTICATED") {
+    return en
+      ? "Your session has expired. Please log in again."
+      : "Oturumun kapanmış. Lütfen tekrar giriş yap.";
+  }
+  if (fallback === "TRANSFERS") {
+    return en ? "Could not load cash transfers." : "Para hareketleri alınamadı.";
+  }
+  return en ? "Failed to load trade history." : "İşlem geçmişi alınamadı.";
+}
 
-class ApiError extends Error {}
+class ApiError extends Error {
+  code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
 
 function extractCode(data: any): string {
   const c =
@@ -44,14 +67,19 @@ async function fetchTrades(cursor: string | null): Promise<TradesPage> {
   const params = new URLSearchParams({ limit: String(PAGE_LIMIT) });
   if (cursor) params.set("cursor", cursor);
 
-  const res = await fetch(`${API_BASE}/trades?${params}`, {
-    credentials: "include", // oturum çerezi için
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/trades?${params}`, {
+      credentials: "include", // oturum çerezi için
+    });
+  } catch {
+    throw new ApiError("NETWORK");
+  }
   const data = await res.json().catch(() => null);
 
   if (!res.ok) {
     const code = extractCode(data);
-    throw new ApiError(ERROR_MESSAGES[code] ?? "İşlem geçmişi alınamadı.");
+    throw new ApiError(res.status === 401 ? "NOT_AUTHENTICATED" : code);
   }
   return data as TradesPage;
 }
@@ -113,7 +141,7 @@ export default function TradeHistory() {
       });
       setNextCursor(page.next_cursor ?? null);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Sunucuya ulaşılamadı.");
+      setError(e instanceof ApiError ? e.code : "NETWORK");
     } finally {
       setLoading(false);
     }
@@ -154,10 +182,10 @@ export default function TradeHistory() {
     } catch (e) {
       setTransfersError(
         e instanceof ClientApiError
-          ? e.message
-          : en
-            ? "Could not load transfers."
-            : "Para hareketleri alınamadı."
+          ? e.code === "NETWORK_ERROR"
+            ? "NETWORK"
+            : e.code
+          : "TRANSFERS_FAILED"
       );
     } finally {
       setTransfersLoading(false);
@@ -232,7 +260,7 @@ export default function TradeHistory() {
 
       {activeTab === "TRADES" ? (
         <>
-          {error && <p className="order-error">{error}</p>}
+          {error && <p className="order-error">{formatHistoryError(error, "TRADES", en)}</p>}
 
           <div className="market-table-wrapper">
             <table className="market-table">
@@ -251,7 +279,12 @@ export default function TradeHistory() {
                 {trades.map((t) => (
                   <tr key={t.id}>
                     <td>{formatDate(t.created_at)}</td>
-                    <td><strong>{formatPair(t.symbol)}</strong></td>
+                    <td>
+                      <div className="market-coin-cell">
+                        <CoinIcon symbol={t.symbol} size={22} />
+                        <strong>{formatPair(t.symbol)}</strong>
+                      </div>
+                    </td>
                     <td>
                       <span className={`side-badge ${t.side === "BUY" ? "side-badge-buy" : "side-badge-sell"}`}>
                         {t.side === "BUY" ? (en ? "Buy" : "Alış") : en ? "Sell" : "Satış"}
@@ -346,7 +379,12 @@ export default function TradeHistory() {
                   return (
                     <tr key={o.order_id}>
                       <td>{formatDate(o.created_at)}</td>
-                      <td><strong>{formatPair(o.symbol)}</strong></td>
+                      <td>
+                        <div className="market-coin-cell">
+                          <CoinIcon symbol={o.symbol} size={22} />
+                          <strong>{formatPair(o.symbol)}</strong>
+                        </div>
+                      </td>
                       <td>
                         {o.type === "STOP"
                           ? en
@@ -415,7 +453,9 @@ export default function TradeHistory() {
         </>
       ) : (
         <>
-          {transfersError && <p className="order-error">{transfersError}</p>}
+          {transfersError && (
+            <p className="order-error">{formatHistoryError(transfersError, "TRANSFERS", en)}</p>
+          )}
 
           <div className="market-table-wrapper">
             <table className="market-table">
