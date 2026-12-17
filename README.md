@@ -116,7 +116,8 @@ Gerçek sunucu akışı, backend `8000` portunda çalışıyorsa koşar.
 
 ## Yedek ve geri yükleme
 
-`ops/backup.sh` ve `ops/restore.sh` (#51) eklenince yedekleme ve geri yükleme komutları burada anlatılacaktır.
+- **Yedek alma:** `bash ops/backup.sh` — `pg_dump -Fc` ile sıkıştırılmış yedek oluşturur ve son 7 yedeği `backups/` altında saklar (`backups/` Git dışındadır).
+- **Geri yükleme:** `bash ops/restore.sh backups/portfolio_YYYYMMDD_HHMMSS.dump` — Arşivi `pg_restore` ile doğrular, `backend` servisini durdurup tek işlemde şemayı geri yükler, trafiğe açmadan `python -m app.reconcile` ile mutabakatı denetler ve `/ready` yanıtını kontrol eder.
 
 > **Uyarı:** `docker compose down -v` veritabanını SİLER. Verileri korumak için `-v` kullanmayın; yalnızca `docker compose down` çalıştırın.
 
@@ -138,10 +139,13 @@ Gerçek sunucu akışı, backend `8000` portunda çalışıyorsa koşar.
 .
 ├── backend/            # FastAPI, SQLAlchemy, Alembic ve backend testleri
 ├── frontend/           # React/Vite arayüzü ve Playwright testleri
-├── docs/               # Ekip rehberi ve API sözleşmesi
+├── deploy/             # Caddyfile, setup.sh ve terraform/ (AWS canlı yayın altyapısı)
+├── ops/                # backup.sh ve restore.sh (PostgreSQL yedekleme/geri yükleme)
+├── docs/               # Ekip rehberi, API sözleşmesi, ADR ve kabul kayıtları
 ├── docker-compose.yml  # PostgreSQL, backend ve frontend servisleri
 └── .env.example        # Örnek ortam değişkenleri
 ```
 
+- **Canlı yayın:** `https://sanalportfoy.duckdns.org` (AWS EC2, Caddy 2 otomatik HTTPS — kurulum: [`deploy/README.md`](deploy/README.md), Terraform: [`deploy/terraform/README.md`](deploy/terraform/README.md))
 - Ayrıntılı kurulum, günlük geliştirme akışı ve ekip kuralları: [`docs/ekip-rehberi.md`](docs/ekip-rehberi.md)
 - API sözleşmesi: [`docs/api.md`](docs/api.md)
