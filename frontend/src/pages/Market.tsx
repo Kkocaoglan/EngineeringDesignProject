@@ -22,6 +22,8 @@ import {
   formatMoney,
   formatPrice as fmt,
   formatQty,
+  normalizeDecimalInput,
+  validatePositiveDecimalInput,
   validatePriceInput,
 } from "../utils/format";
 import type { AlertEventPayload, OrderEventPayload } from "../utils/notifications";
@@ -334,6 +336,10 @@ export default function Market() {
       : null;
   const canUseQuoteAmount = orderType === "MARKET" && effectiveSide === "BUY";
   const activeInputMode: "QUANTITY" | "QUOTE_AMOUNT" = canUseQuoteAmount ? inputMode : "QUANTITY";
+  const amountInputError =
+    activeInputMode === "QUOTE_AMOUNT"
+      ? validatePositiveDecimalInput(quoteAmount, "QUOTE_AMOUNT", en)
+      : validatePositiveDecimalInput(quantity, "QUANTITY", en);
   const hasExchangeRules = Boolean(selectedCoin?.step_size && selectedCoin?.fee_rate);
   const preview =
     selectedCoin && previewPrice !== null && hasExchangeRules
@@ -438,7 +444,7 @@ export default function Market() {
             symbol: selectedCoin.symbol,
             side: "BUY",
             type: "MARKET",
-            quoteAmount: new Decimal(quoteAmount.trim()).toFixed(),
+            quoteAmount: new Decimal(normalizeDecimalInput(quoteAmount)).toFixed(),
             expectedPrice: livePrice,
           })
         : buildOrderPayload({
@@ -882,6 +888,11 @@ export default function Market() {
                   inputMode="decimal"
                   placeholder="100.00"
                 />
+                {amountInputError && (
+                  <span className="order-error" role="alert">
+                    {amountInputError}
+                  </span>
+                )}
               </label>
             ) : (
               <label className="order-field-label">
@@ -893,6 +904,11 @@ export default function Market() {
                   inputMode="decimal"
                   placeholder="0.00"
                 />
+                {amountInputError && (
+                  <span className="order-error" role="alert">
+                    {amountInputError}
+                  </span>
+                )}
               </label>
             )}
 
@@ -1129,7 +1145,7 @@ export default function Market() {
               <tr>
                 <th>Coin</th>
                 <th>{en ? "Condition" : "Koşul"}</th>
-                <th className="num-col">{en ? "Target Price (USDT)" : "Hedef Fiyat (USDT)"}</th>
+                <th>{en ? "Target Price (USDT)" : "Hedef Fiyat (USDT)"}</th>
                 <th>{en ? "Status" : "Durum"}</th>
                 <th>{en ? "Action" : "İşlem"}</th>
               </tr>
@@ -1149,7 +1165,9 @@ export default function Market() {
                         ? "Drops below"
                         : "Altına inince"}
                   </td>
-                  <td className="num-col">{formatMoney(a.price, digitsOf(a.symbol))}</td>
+                  <td style={{ fontVariantNumeric: "tabular-nums" }}>
+                    {formatMoney(a.price, digitsOf(a.symbol))}
+                  </td>
                   <td>
                     {a.status === "ACTIVE" ? (
                       <span className="price-up">{en ? "Active" : "Aktif"}</span>

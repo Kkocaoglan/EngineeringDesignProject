@@ -9,7 +9,7 @@ import {
   isDustPosition,
   signClass,
 } from "../utils/format";
-import { digitsOf } from "../utils/orderPreview";
+import { candlePriceFormat, digitsOf } from "../utils/orderPreview";
 import { formatPair, getBaseAsset } from "../utils/symbols";
 
 /* ---------- Ayarlar ---------- */
@@ -285,6 +285,7 @@ export default function Portfolio() {
       wickUpColor: "#22C55E",
       wickDownColor: "#D93B16",
       borderVisible: false,
+      priceFormat: candlePriceFormat(symbol),
     });
 
     let alive = true;
@@ -550,7 +551,12 @@ export default function Portfolio() {
           </select>
         </h3>
         {candleError && <p className="order-error">{candleError}</p>}
-        <div ref={chartRef} style={{ width: "100%", height: 320 }} />
+        <div
+          ref={chartRef}
+          data-testid="candlestick-chart"
+          data-price-precision={symbol ? candlePriceFormat(symbol).precision : 2}
+          style={{ width: "100%", height: 320 }}
+        />
         <p className="portfolio-chart-credit">
           {en ? "Charting by:" : "Grafik altyapısı:"}{" "}
           <a

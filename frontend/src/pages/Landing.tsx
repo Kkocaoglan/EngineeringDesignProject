@@ -195,7 +195,6 @@ export default function Landing() {
               {en ? "LIVE SANDBOX · BINANCE FEED" : "CANLI SİMÜLASYON · BİNANCE AKIŞI"}
             </span>
           </div>
-
           <div className="landing-stats">
             <div className="landing-stat-item landing-stat-featured">
               <span className="landing-stat-value">10,000 USDT</span>
@@ -204,9 +203,9 @@ export default function Landing() {
               </span>
             </div>
             <div className="landing-stat-item">
-              <span className="landing-stat-value">{en ? "5 Pairs" : "5 Parite"}</span>
+              <span className="landing-stat-value">{en ? "12 Pairs" : "12 Parite"}</span>
               <span className="landing-stat-label">
-                {en ? "BTC, ETH, BNB, SOL, XRP Live Feed" : "BTC, ETH, BNB, SOL, XRP Canlı Akış"}
+                {en ? "BTC, ETH, BNB, SOL, XRP and more · Live Feed" : "BTC, ETH, BNB, SOL, XRP ve daha fazlası · Canlı Akış"}
               </span>
             </div>
             <div className="landing-stat-item">
