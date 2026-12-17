@@ -1,8 +1,7 @@
-import Decimal from "decimal.js";
 import { useState, type FC } from "react";
 import { ApiError, api, type PriceAlert } from "../api/client";
 import { useLanguage } from "../context/languageContextDef";
-import { validatePriceInput } from "../utils/format";
+import { formatMoney, isImmediateAlertTrigger, validatePriceInput } from "../utils/format";
 import { digitsOf } from "../utils/orderPreview";
 import { formatPair } from "../utils/symbols";
 
@@ -23,18 +22,14 @@ export const AlertModal: FC<AlertModalProps> = ({
   const en = lang === "en";
 
   const [direction, setDirection] = useState<"ABOVE" | "BELOW">("ABOVE");
-  const [price, setPrice] = useState(() => {
-    if (!currentBid) return "";
-    try {
-      return new Decimal(currentBid).toFixed(digitsOf(symbol));
-    } catch {
-      return "";
-    }
-  });
+  const [price, setPrice] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
   const pair = formatPair(symbol);
+  const priceDigits = digitsOf(symbol);
+  const livePriceText = currentBid ? `${formatMoney(currentBid, priceDigits)} USDT` : "—";
+  const immediateWarning = isImmediateAlertTrigger(direction, price, currentBid);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,6 +101,11 @@ export const AlertModal: FC<AlertModalProps> = ({
             : "Fiyat şu koşula ulaşınca haber ver:"}
         </p>
 
+        <div className="alert-live-price-bar" data-testid="alert-live-price">
+          <span>{en ? "Current price (bid)" : "Güncel fiyat (bid)"}</span>
+          <strong>{livePriceText}</strong>
+        </div>
+
         <div className="order-side-tabs">
           <button
             type="button"
@@ -131,10 +131,18 @@ export const AlertModal: FC<AlertModalProps> = ({
               inputMode="decimal"
               value={price}
               onChange={(e) => setPrice(e.target.value)}
-              placeholder="100000.00"
+              placeholder={currentBid ? formatMoney(currentBid, priceDigits) : "100000.00"}
               disabled={submitting}
             />
           </label>
+
+          {immediateWarning && (
+            <p className="order-warning" role="status" data-testid="alert-immediate-warning">
+              {en
+                ? "Warning: This target will trigger immediately at the current price (enter above current price for Rises above, or below for Drops below)."
+                : "Uyarı: Bu hedef mevcut fiyatla hemen tetiklenecektir (Üstüne çıkınca için güncel fiyattan yüksek, Altına inince için düşük bir hedef girin)."}
+            </p>
+          )}
 
           {error && (
             <p className="order-error" role="alert">

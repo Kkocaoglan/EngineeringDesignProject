@@ -435,6 +435,17 @@ async function setupMockApi(page: Page, state: MockState) {
       return;
     }
 
+    if (path === "/alerts/triggered" && method === "DELETE") {
+      const before = state.alerts.length;
+      state.alerts = state.alerts.filter((a) => a.status !== "TRIGGERED");
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ cleared: before - state.alerts.length }),
+      });
+      return;
+    }
+
     if (path.startsWith("/alerts/") && method === "DELETE") {
       const id = path.replace("/alerts/", "");
       const found = state.alerts.find((a) => a.id === id);
@@ -456,10 +467,12 @@ async function setupMockApi(page: Page, state: MockState) {
     }
 
     if (path === "/orders" && method === "GET") {
+      const requestedStatus = url.searchParams.get("status") ?? "OPEN";
+      const filtered = state.openOrders.filter((o) => o.status === requestedStatus);
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify(state.openOrders),
+        body: JSON.stringify(filtered),
       });
       return;
     }
@@ -2214,5 +2227,125 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     );
     expect(gradientIds.length).toBeGreaterThanOrEqual(3);
     expect(new Set(gradientIds).size).toBe(gradientIds.length);
+  });
+
+  test("Akış 26 (#186): Alarm canlı fiyat/uyarı/temizleme, Portföy aralık/ROI/Sat kısayolu ve Emir Geçmişi", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    state.alerts = [
+      {
+        id: "al-active-1",
+        symbol: "BTCUSDT",
+        direction: "ABOVE",
+        price: "120000.00000000",
+        status: "ACTIVE",
+        created_at: "2026-12-17T08:00:00.000Z",
+        triggered_at: null,
+        triggered_price: null,
+      },
+      {
+        id: "al-trig-1",
+        symbol: "ETHUSDT",
+        direction: "BELOW",
+        price: "2600.00000000",
+        status: "TRIGGERED",
+        created_at: "2026-12-17T08:01:00.000Z",
+        triggered_at: "2026-12-17T08:02:00.000Z",
+        triggered_price: "2500.00000000",
+      },
+    ];
+    state.positions = [
+      {
+        symbol: "BTCUSDT",
+        quantity: "0.50000000",
+        avg_cost: "100000.00000000",
+        market_value: "55000.00000000",
+        unrealized_pnl: "5000.00000000",
+      },
+    ];
+    state.openOrders = [
+      {
+        order_id: "o-cancel-1",
+        status: "CANCELLED",
+        type: "LIMIT",
+        side: "BUY",
+        symbol: "BTCUSDT",
+        quantity: "0.02000000",
+        limit_price: "90000.00000000",
+        stop_price: null,
+        reject_reason: null,
+        trade_id: null,
+        created_at: "2026-12-17T08:10:00.000Z",
+      },
+      {
+        order_id: "o-reject-1",
+        status: "REJECTED",
+        type: "STOP",
+        side: "SELL",
+        symbol: "ETHUSDT",
+        quantity: "1.00000000",
+        limit_price: null,
+        stop_price: "2200.00000000",
+        reject_reason: "INSUFFICIENT_POSITION",
+        trade_id: null,
+        created_at: "2026-12-17T08:15:00.000Z",
+      },
+    ];
+    await setupMockApi(page, state);
+
+    const historyRangesSeen: string[] = [];
+    await page.route("**/api/portfolio/history*", async (route) => {
+      const u = new URL(route.request().url());
+      historyRangesSeen.push(u.searchParams.get("range") ?? "");
+      await route.fallback();
+    });
+
+    // 1) AlertModal: canlı fiyatı gösterir, boş açılır, ters/eşit hedefte uyarı verir
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(
+      page.locator(".market-table-column .market-table tbody tr", { hasText: "BTC/USDT" })
+    ).toBeVisible();
+    await page.getByRole("button", { name: /BTC fiyat alarmı kur/i }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByTestId("alert-live-price")).toContainText("100,000.00 USDT");
+    await expect(dialog.locator("input")).toHaveValue("");
+
+    await dialog.locator("input").fill("99000");
+    await expect(dialog.getByTestId("alert-immediate-warning")).toBeVisible();
+    await dialog.locator("input").fill("105000");
+    await expect(dialog.getByTestId("alert-immediate-warning")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Kapat" }).click();
+
+    // 2) Tetiklenen alarmları Temizle butonu yalnızca TRIGGERED olanı temizler, ACTIVE kalır
+    const alertsSection = page.getByTestId("alerts-section");
+    await expect(alertsSection).toContainText("ETH/USDT");
+    await alertsSection.getByTestId("clear-triggered-alerts-btn").click();
+    await expect(alertsSection).not.toContainText("ETH/USDT");
+    await expect(alertsSection).toContainText("BTC/USDT");
+
+    // 3) Portföy: 1s/1g/7g/30g seçici çalışır, pozisyonda % ROI görünür, Sat kısayolu Market'i Sat sekmesinde açar
+    await page.goto("/portfolio", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("position-roi-BTCUSDT")).toHaveText("+10.00%");
+    const rangeGroup = page.getByTestId("equity-range-selector");
+    await rangeGroup.getByRole("button", { name: "7g" }).click();
+    await expect.poll(() => historyRangesSeen.includes("7d")).toBe(true);
+    await rangeGroup.getByRole("button", { name: "1s" }).click();
+    await expect.poll(() => historyRangesSeen.includes("1h")).toBe(true);
+
+    await page.getByRole("link", { name: "Sat", exact: true }).click();
+    await expect(page).toHaveURL(/\/market\?symbol=BTCUSDT&side=SELL/);
+    await expect(page.getByRole("button", { name: "Sat", exact: true })).toHaveClass(/active-sell/);
+
+    // 4) Geçmiş -> Emir Geçmişi sekmesinde iptal edilen ve reddedilen emirler görünür
+    await page.goto("/history", { waitUntil: "domcontentloaded" });
+    await page.getByTestId("orders-history-tab").click();
+    const orderTable = page.getByTestId("order-history-table");
+    await expect(orderTable).toContainText("BTC/USDT");
+    await expect(orderTable).toContainText("İptal edildi");
+    await expect(orderTable).toContainText("ETH/USDT");
+    await expect(orderTable).toContainText("Reddedildi");
+    await expect(orderTable).toContainText("Elinde bu kadar coin yok.");
   });
 });

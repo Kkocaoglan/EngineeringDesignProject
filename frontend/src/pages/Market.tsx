@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import Decimal from "decimal.js";
 import {
   ApiError,
@@ -108,16 +109,19 @@ export default function Market() {
   const { user, refreshMe } = useAuth();
   const { lang } = useLanguage();
   const en = lang === "en";
+  const [searchParams] = useSearchParams();
+  const initialSymbolParam = searchParams.get("symbol")?.toUpperCase() ?? null;
+  const initialSideParam = searchParams.get("side")?.toUpperCase() === "SELL" ? "SELL" : "BUY";
   const [coins, setCoins] = useState<Coin[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [marketsError, setMarketsError] = useState<"retry" | "auth" | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [cash, setCash] = useState<string | null>(user?.available_cash ?? user?.cash ?? null);
 
-  // Emir paneli (ilk sembol /markets gelince dinamik seçilir)
-  const [selected, setSelected] = useState<string | null>(null);
+  // Emir paneli (ilk sembol /markets gelince dinamik seçilir; URL parametresi varsa onu açar #186)
+  const [selected, setSelected] = useState<string | null>(initialSymbolParam);
   const [orderType, setOrderType] = useState<OrderType>("MARKET");
-  const [side, setSide] = useState<"BUY" | "SELL">("BUY");
+  const [side, setSide] = useState<"BUY" | "SELL">(initialSideParam);
   const [inputMode, setInputMode] = useState<"QUANTITY" | "QUOTE_AMOUNT">("QUANTITY");
   const [quantity, setQuantity] = useState("");
   const [quoteAmount, setQuoteAmount] = useState("");
@@ -141,6 +145,7 @@ export default function Market() {
   const [alertsLoadError, setAlertsLoadError] = useState(false);
   const [alertActionError, setAlertActionError] = useState("");
   const [cancellingAlertId, setCancellingAlertId] = useState<string | null>(null);
+  const [clearingTriggeredAlerts, setClearingTriggeredAlerts] = useState(false);
   const [alertModalSymbol, setAlertModalSymbol] = useState<string | null>(null);
 
   useEffect(() => {
@@ -558,6 +563,25 @@ export default function Market() {
       );
     } finally {
       setCancellingAlertId(null);
+    }
+  }
+
+  async function handleClearTriggeredAlerts() {
+    setClearingTriggeredAlerts(true);
+    setAlertActionError("");
+    try {
+      await api.clearTriggeredAlerts();
+      setAlerts((prev) => prev.filter((a) => a.status !== "TRIGGERED"));
+    } catch (err) {
+      setAlertActionError(
+        err instanceof ApiError
+          ? err.message
+          : en
+            ? "Could not clear triggered alerts."
+            : "Tetiklenen alarmlar temizlenemedi."
+      );
+    } finally {
+      setClearingTriggeredAlerts(false);
     }
   }
 
@@ -1144,9 +1168,28 @@ export default function Market() {
         </div>
       </div>
 
-      {/* Alarmlarım (#127) */}
+      {/* Alarmlarım (#127, #186) */}
       <div className="market-sub-section" data-testid="alerts-section">
-        <h2>{en ? "My Price Alerts" : "Alarmlarım"}</h2>
+        <div className="section-header-row">
+          <h2>{en ? "My Price Alerts" : "Alarmlarım"}</h2>
+          {triggeredAlerts.length > 0 && (
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              data-testid="clear-triggered-alerts-btn"
+              disabled={clearingTriggeredAlerts}
+              onClick={handleClearTriggeredAlerts}
+            >
+              {clearingTriggeredAlerts
+                ? en
+                  ? "Clearing..."
+                  : "Temizleniyor..."
+                : en
+                  ? "Clear Triggered"
+                  : "Tetiklenenleri Temizle"}
+            </button>
+          )}
+        </div>
         {alertActionError && <p className="order-error">{alertActionError}</p>}
         <div className="market-table-wrapper">
           <table className="market-table">

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { ApiError as ClientApiError, api, type TransferItem } from "../api/client";
+import { ApiError as ClientApiError, api, type OpenOrder, type TransferItem } from "../api/client";
 import { CoinIcon } from "../components/CoinIcon";
 import { useLanguage } from "../context/languageContextDef";
 import { calcTradeTotal, formatMoney, formatQty } from "../utils/format";
-import { digitsOf } from "../utils/orderPreview";
+import { digitsOf, getOrderErrorMessage } from "../utils/orderPreview";
 import { formatPair } from "../utils/symbols";
 
 const API_BASE = "/api";
@@ -116,11 +116,15 @@ function safe(fn: () => string, fallback: string) {
 export default function TradeHistory() {
   const { lang } = useLanguage();
   const en = lang === "en";
-  const [activeTab, setActiveTab] = useState<"TRADES" | "TRANSFERS">("TRADES");
+  const [activeTab, setActiveTab] = useState<"TRADES" | "ORDERS" | "TRANSFERS">("TRADES");
   const [trades, setTrades] = useState<Trade[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [orders, setOrders] = useState<OpenOrder[]>([]);
+  const [orderFilter, setOrderFilter] = useState<"ALL" | "CANCELLED" | "REJECTED">("ALL");
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState("");
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
   const [transfersLoading, setTransfersLoading] = useState(false);
   const [transfersError, setTransfersError] = useState("");
@@ -140,6 +144,32 @@ export default function TradeHistory() {
       setError(e instanceof ApiError ? e.code : "NETWORK");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadOrders() {
+    setOrdersLoading(true);
+    setOrdersError("");
+    try {
+      const [cancelled, rejected] = await Promise.all([
+        api.listOrders("CANCELLED"),
+        api.listOrders("REJECTED"),
+      ]);
+      const combined = [
+        ...(Array.isArray(cancelled) ? cancelled : []),
+        ...(Array.isArray(rejected) ? rejected : []),
+      ].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+      setOrders(combined);
+    } catch (e) {
+      setOrdersError(
+        e instanceof ClientApiError
+          ? e.message
+          : en
+            ? "Could not load order history."
+            : "Emir geçmişi alınamadı."
+      );
+    } finally {
+      setOrdersLoading(false);
     }
   }
 
@@ -166,12 +196,17 @@ export default function TradeHistory() {
     load(null);
   }, []);
 
-  const switchTab = (tab: "TRADES" | "TRANSFERS") => {
+  const switchTab = (tab: "TRADES" | "ORDERS" | "TRANSFERS") => {
     setActiveTab(tab);
-    if (tab === "TRANSFERS") {
+    if (tab === "ORDERS") {
+      loadOrders();
+    } else if (tab === "TRANSFERS") {
       loadTransfers();
     }
   };
+
+  const visibleOrders =
+    orderFilter === "ALL" ? orders : orders.filter((o) => o.status === orderFilter);
 
   return (
     <section className="market-page">
@@ -182,9 +217,13 @@ export default function TradeHistory() {
             ? en
               ? "Your executed trades (newest to oldest, Turkey time)."
               : "Gerçekleşen işlemlerin (en yeniden eskiye, Türkiye saati)."
-            : en
-              ? "Your simulated deposits and withdrawals (newest to oldest)."
-              : "Sanal para yatırma ve çekme hareketlerin (en yeniden eskiye)."}
+            : activeTab === "ORDERS"
+              ? en
+                ? "Your cancelled and rejected orders (newest to oldest)."
+                : "İptal edilen ve reddedilen emirlerin (en yeniden eskiye)."
+              : en
+                ? "Your simulated deposits and withdrawals (newest to oldest)."
+                : "Sanal para yatırma ve çekme hareketlerin (en yeniden eskiye)."}
         </p>
       </div>
 
@@ -197,6 +236,16 @@ export default function TradeHistory() {
           onClick={() => switchTab("TRADES")}
         >
           {en ? "Trades" : "İşlemler"}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "ORDERS"}
+          data-testid="orders-history-tab"
+          className={`sub-tab-btn ${activeTab === "ORDERS" ? "active" : ""}`}
+          onClick={() => switchTab("ORDERS")}
+        >
+          {en ? "Order History" : "Emir Geçmişi"}
         </button>
         <button
           type="button"
@@ -277,6 +326,128 @@ export default function TradeHistory() {
             </button>
             {loading && trades.length === 0 && (
               <span className="text-muted-sm"> {en ? "Loading..." : "Yükleniyor..."}</span>
+            )}
+          </div>
+        </>
+      ) : activeTab === "ORDERS" ? (
+        <>
+          <div className="chart-range-group" style={{ marginBottom: 14 }} role="group" aria-label={en ? "Filter order status" : "Emir durumu filtresi"}>
+            {(["ALL", "CANCELLED", "REJECTED"] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                className={`chart-range-btn${orderFilter === st ? " active" : ""}`}
+                aria-pressed={orderFilter === st}
+                onClick={() => setOrderFilter(st)}
+              >
+                {st === "ALL"
+                  ? en
+                    ? "All"
+                    : "Tümü"
+                  : st === "CANCELLED"
+                    ? en
+                      ? "Cancelled"
+                      : "İptal Edilen"
+                    : en
+                      ? "Rejected"
+                      : "Reddedilen"}
+              </button>
+            ))}
+          </div>
+
+          {ordersError && <p className="order-error">{ordersError}</p>}
+
+          <div className="market-table-wrapper" data-testid="order-history-table">
+            <table className="market-table">
+              <thead>
+                <tr>
+                  <th>{en ? "Date" : "Tarih"}</th>
+                  <th>Coin</th>
+                  <th>{en ? "Type" : "Tür"}</th>
+                  <th>{en ? "Side" : "Yön"}</th>
+                  <th className="num-col">{en ? "Quantity" : "Miktar"}</th>
+                  <th className="num-col">{en ? "Target Price (USDT)" : "Hedef Fiyat (USDT)"}</th>
+                  <th>{en ? "Status" : "Durum"}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleOrders.map((o) => {
+                  const targetPrice = o.type === "STOP" ? o.stop_price : o.limit_price;
+                  const reasonText = o.reject_reason
+                    ? getOrderErrorMessage(o.reject_reason, null, o.side)
+                    : null;
+                  return (
+                    <tr key={o.order_id}>
+                      <td>{formatDate(o.created_at)}</td>
+                      <td>
+                        <div className="market-coin-cell">
+                          <CoinIcon symbol={o.symbol} size={22} />
+                          <strong>{formatPair(o.symbol)}</strong>
+                        </div>
+                      </td>
+                      <td>
+                        {o.type === "STOP"
+                          ? en
+                            ? "Stop-loss"
+                            : "Stop-zarar"
+                          : o.type === "LIMIT"
+                            ? "Limit"
+                            : en
+                              ? "Market"
+                              : "Piyasa"}
+                      </td>
+                      <td>
+                        <span className={`side-badge ${o.side === "BUY" ? "side-badge-buy" : "side-badge-sell"}`}>
+                          {o.side === "BUY" ? (en ? "Buy" : "Alış") : en ? "Sell" : "Satış"}
+                        </span>
+                      </td>
+                      <td className="num-col">{formatQty(o.quantity)}</td>
+                      <td className="num-col">
+                        {targetPrice ? formatMoney(targetPrice, digitsOf(o.symbol)) : "—"}
+                      </td>
+                      <td>
+                        <span
+                          className={`order-status-badge ${o.status === "REJECTED" ? "is-rejected" : "is-cancelled"}`}
+                        >
+                          {o.status === "REJECTED"
+                            ? en
+                              ? "Rejected"
+                              : "Reddedildi"
+                            : en
+                              ? "Cancelled"
+                              : "İptal edildi"}
+                        </span>
+                        {reasonText && (
+                          <span className="order-reject-reason"> ({reasonText})</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!ordersLoading && !ordersError && visibleOrders.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="table-empty-cell">
+                      {en
+                        ? "No cancelled or rejected orders yet."
+                        : "Henüz iptal edilen veya reddedilen emir yok."}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div style={{ marginTop: 16, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={loadOrders}
+              disabled={ordersLoading}
+            >
+              {en ? "Refresh" : "Yenile"}
+            </button>
+            {ordersLoading && orders.length === 0 && (
+              <span className="text-muted-sm">{en ? "Loading..." : "Yükleniyor..."}</span>
             )}
           </div>
         </>

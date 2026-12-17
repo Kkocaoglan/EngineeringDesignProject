@@ -271,4 +271,9 @@ export const api = {
     apiFetch<PriceAlert>(`/alerts/${id}`, {
       method: "DELETE",
     }),
+
+  clearTriggeredAlerts: () =>
+    apiFetch<{ cleared: number }>("/alerts/triggered", {
+      method: "DELETE",
+    }),
 };

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import Decimal from "decimal.js";
 import { createChart, ColorType } from "lightweight-charts";
 import { CoinIcon } from "../components/CoinIcon";
 import { useLanguage } from "../context/languageContextDef";
 import { usePortfolioStream } from "../hooks/useLiveStream";
 import {
+  calcPositionRoiPct,
   formatMoney as money,
   formatQty as qty,
   isDustPosition,
@@ -72,6 +74,15 @@ type PortfolioData = {
 };
 type EquityPoint = { taken_at: string; equity: string };
 type Candle = { open_time: string; open: string; high: string; low: string; close: string };
+type HistoryRange = "1h" | "1d" | "7d" | "30d";
+
+const HISTORY_RANGES: Array<{ value: HistoryRange; labelTr: string; labelEn: string; titleTr: string; titleEn: string }> = [
+  { value: "1h", labelTr: "1s", labelEn: "1h", titleTr: "son 1 saat", titleEn: "last 1 hour" },
+  { value: "1d", labelTr: "1g", labelEn: "1d", titleTr: "son 1 gün", titleEn: "last 1 day" },
+  { value: "7d", labelTr: "7g", labelEn: "7d", titleTr: "son 7 gün", titleEn: "last 7 days" },
+  { value: "30d", labelTr: "30g", labelEn: "30d", titleTr: "son 30 gün", titleEn: "last 30 days" },
+];
+const CANDLE_REFRESH_MS = 15_000;
 
 /* ---------- API ---------- */
 class ApiError extends Error {
@@ -141,6 +152,7 @@ export default function Portfolio() {
   const [pf, setPf] = useState<PortfolioData | null>(null);
   const [pfError, setPfError] = useState("");
   const [history, setHistory] = useState<EquityPoint[]>([]);
+  const [historyRange, setHistoryRange] = useState<HistoryRange>("1d");
   const [histError, setHistError] = useState("");
   const [symbols, setSymbols] = useState<string[]>([]);
   const [stepSizes, setStepSizes] = useState<Record<string, string>>({});
@@ -200,12 +212,12 @@ export default function Portfolio() {
     };
   }, []);
 
-  // Portföy değeri geçmişi: açılışta ve 30 sn'de bir
+  // Portföy değeri geçmişi: aralık değişince ve 30 sn'de bir yenilenir (#186)
   useEffect(() => {
     let alive = true;
     async function load() {
       try {
-        const data = await apiGet<EquityPoint[]>("/portfolio/history?range=1d");
+        const data = await apiGet<EquityPoint[]>(`/portfolio/history?range=${historyRange}`);
         if (!alive) return;
         setHistory(data);
         setHistError("");
@@ -219,7 +231,7 @@ export default function Portfolio() {
       alive = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [historyRange]);
 
   // Portföy değeri çizgi grafiği (lightweight-charts)
   useEffect(() => {
@@ -311,7 +323,8 @@ export default function Portfolio() {
     });
 
     let alive = true;
-    (async () => {
+    let firstLoad = true;
+    const loadCandles = async () => {
       try {
         const rows = await apiGet<Candle[]>(`/markets/${symbol}/candles?limit=300`);
         if (!alive) return;
@@ -330,17 +343,26 @@ export default function Portfolio() {
         }
         const data = [...byTime.values()].sort((a, b) => a.time - b.time);
         series.setData(data as never); // time tipi kütüphanede özel bir sayı tipi
-        chart.timeScale().fitContent();
+        if (firstLoad) {
+          chart.timeScale().fitContent();
+          firstLoad = false;
+        }
+        setCandleError("");
       } catch (e) {
         if (alive) setCandleError(e instanceof ApiError ? e.code : "GENERIC");
       }
-    })();
+    };
+    void loadCandles();
+    const refreshTimer = setInterval(() => {
+      void loadCandles();
+    }, CANDLE_REFRESH_MS);
 
     const ro = new ResizeObserver(() => chart.applyOptions({ width: el.clientWidth }));
     ro.observe(el);
 
     return () => {
       alive = false;
+      clearInterval(refreshTimer);
       ro.disconnect();
       chart.remove();
     };
@@ -434,40 +456,64 @@ export default function Portfolio() {
                   <th className="num-col">{en ? "Avg. Cost (USDT)" : "Ort. maliyet (USDT)"}</th>
                   <th className="num-col">{en ? "Market Value (USDT)" : "Piyasa değeri (USDT)"}</th>
                   <th className="num-col">{en ? "Unrealized PnL (USDT)" : "Gerçekleşmemiş K/Z (USDT)"}</th>
+                  <th className="num-col">{en ? "PnL %" : "K/Z %"}</th>
+                  <th>{en ? "Action" : "İşlem"}</th>
                 </tr>
               </thead>
               <tbody>
-                {openPositions.map((p) => (
-                  <tr key={p.symbol}>
-                    <td>
-                      <div className="market-coin-cell">
-                        <CoinIcon symbol={p.symbol} size={22} />
-                        <div>
-                          <strong>{formatPair(p.symbol)}</strong>
-                          {isDustPosition(p.quantity, stepSizes[p.symbol]) && (
-                            <span
-                              title={
-                                en
-                                  ? "Below minimum exchange step size, cannot be sold."
-                                  : "Bu miktar borsanın minimum adımının altında, satılamaz."
-                              }
-                              className="portfolio-dust-badge"
-                            >
-                              {en ? "dust" : "kırıntı"}
-                            </span>
-                          )}
+                {openPositions.map((p) => {
+                  const dust = isDustPosition(p.quantity, stepSizes[p.symbol]);
+                  const roi = calcPositionRoiPct(p.avg_cost, p.quantity, p.unrealized_pnl);
+                  const roiText =
+                    roi === null
+                      ? "—"
+                      : `${roi.gt(0) ? "+" : ""}${roi.toFixed(2)}%`;
+                  return (
+                    <tr key={p.symbol}>
+                      <td>
+                        <div className="market-coin-cell">
+                          <CoinIcon symbol={p.symbol} size={22} />
+                          <div>
+                            <strong>{formatPair(p.symbol)}</strong>
+                            {dust && (
+                              <span
+                                title={
+                                  en
+                                    ? "Below minimum exchange step size, cannot be sold."
+                                    : "Bu miktar borsanın minimum adımının altında, satılamaz."
+                                }
+                                className="portfolio-dust-badge"
+                              >
+                                {en ? "dust" : "kırıntı"}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="num-col">{qty(p.quantity)}</td>
-                    <td className="num-col">{money(p.avg_cost, digitsOf(p.symbol))}</td>
-                    <td className="num-col">{money(p.market_value)}</td>
-                    <td className={`num-col ${signClass(p.unrealized_pnl)}`}>{money(p.unrealized_pnl)}</td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="num-col">{qty(p.quantity)}</td>
+                      <td className="num-col">{money(p.avg_cost, digitsOf(p.symbol))}</td>
+                      <td className="num-col">{money(p.market_value)}</td>
+                      <td className={`num-col ${signClass(p.unrealized_pnl)}`}>{money(p.unrealized_pnl)}</td>
+                      <td
+                        className={`num-col ${roi !== null ? signClass(roi.toFixed()) : ""}`}
+                        data-testid={`position-roi-${p.symbol}`}
+                      >
+                        {roiText}
+                      </td>
+                      <td>
+                        <Link
+                          to={dust ? `/market?symbol=${p.symbol}` : `/market?symbol=${p.symbol}&side=SELL`}
+                          className="portfolio-quick-action-btn"
+                        >
+                          {dust ? (en ? "Market" : "Piyasa") : en ? "Sell" : "Sat"}
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
                 {openPositions.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="table-empty-cell">{en ? "No open positions yet." : "Henüz pozisyonun yok."}</td>
+                    <td colSpan={7} className="table-empty-cell">{en ? "No open positions yet." : "Henüz pozisyonun yok."}</td>
                   </tr>
                 )}
               </tbody>
@@ -548,9 +594,29 @@ export default function Portfolio() {
         </div>
 
         <div className="portfolio-card">
-          <h3>
-            {en ? "Portfolio Equity (last 1 day, TRT)" : "Portföy değeri (son 1 gün, Türkiye saati)"}
-          </h3>
+          <div className="chart-header-row">
+            <h3>
+              {(() => {
+                const active = HISTORY_RANGES.find((r) => r.value === historyRange) ?? HISTORY_RANGES[1];
+                return en
+                  ? `Portfolio Equity (${active.titleEn}, TRT)`
+                  : `Portföy değeri (${active.titleTr}, Türkiye saati)`;
+              })()}
+            </h3>
+            <div className="chart-range-group" role="group" data-testid="equity-range-selector" aria-label={en ? "Equity history range" : "Değer geçmişi aralığı"}>
+              {HISTORY_RANGES.map((r) => (
+                <button
+                  key={r.value}
+                  type="button"
+                  className={`chart-range-btn${historyRange === r.value ? " active" : ""}`}
+                  aria-pressed={historyRange === r.value}
+                  onClick={() => setHistoryRange(r.value)}
+                >
+                  {en ? r.labelEn : r.labelTr}
+                </button>
+              ))}
+            </div>
+          </div>
           {histError && <p className="order-error">{formatPortfolioError(histError, "HISTORY", en)}</p>}
           {!histError && history.length === 0 ? (
             <p>{en ? "No equity history yet." : "Henüz değer geçmişi yok."}</p>
