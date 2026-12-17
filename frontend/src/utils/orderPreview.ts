@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { formatMoney, formatQty } from "./format";
+import { formatMoney, formatQty, normalizeDecimalInput } from "./format";
 
 // Fiyatın ekranda kaç basamakla gösterileceği (Binance tickSize ile uyumlu; varsayılan 2)
 export const PRICE_DIGITS: Record<string, number> = {
@@ -14,6 +14,20 @@ export const PRICE_DIGITS: Record<string, number> = {
 
 export function digitsOf(symbol: string): number {
   return PRICE_DIGITS[symbol] ?? 2;
+}
+
+/**
+ * Mum grafiği fiyat ekseni biçimi (#178):
+ * Sembolün basamak sayısına göre `precision` ve `minMove` üretir (bilinmeyen sembolde 2 ondalık yedek).
+ */
+export function candlePriceFormat(symbol: string): {
+  type: "price";
+  precision: number;
+  minMove: number;
+} {
+  const precision = digitsOf(symbol);
+  const minMove = Number(new Decimal(10).pow(-precision).toFixed(precision));
+  return { type: "price", precision, minMove };
 }
 
 export const ORDER_ERROR_MESSAGES: Record<string, string> = {
@@ -126,9 +140,11 @@ export function calcPreview(
   availablePosition: string | null = null
 ): OrderPreview | null {
   if (!rules.stepSize || !rules.feeRate) return null;
+  const normalizedQty = normalizeDecimalInput(quantity);
+  if (!/^\d+(\.\d+)?$/.test(normalizedQty)) return null;
   try {
-    const p = new Decimal(price);
-    const rawQty = new Decimal(quantity);
+    const p = new Decimal(normalizeDecimalInput(price));
+    const rawQty = new Decimal(normalizedQty);
     const step = new Decimal(rules.stepSize);
     const rate = new Decimal(rules.feeRate);
     const minQty = rules.minQty ? new Decimal(rules.minQty) : null;
@@ -206,12 +222,12 @@ export function calcQuoteAmountPreview(
   cash: string | null
 ): OrderPreview | null {
   if (!rules.stepSize || !rules.feeRate) return null;
-  const trimmed = quoteAmountRaw.trim();
+  const trimmed = normalizeDecimalInput(quoteAmountRaw);
   if (!/^\d+(\.\d+)?$/.test(trimmed)) return null;
   const [intPart, fracPart = ""] = trimmed.split(".");
   if (intPart.replace(/^0+/, "").length > 12 || fracPart.length > 8) return null;
   try {
-    const p = new Decimal(price);
+    const p = new Decimal(normalizeDecimalInput(price));
     const quoteAmount = new Decimal(trimmed);
     const step = new Decimal(rules.stepSize);
     const rate = new Decimal(rules.feeRate);

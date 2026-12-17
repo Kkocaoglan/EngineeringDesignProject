@@ -1868,4 +1868,110 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(page.locator("#order-quantity")).toHaveValue("0.40000");
     await expect(submitBtn).toBeEnabled();
   });
+
+  test("Akış 22 (#178): 12 Parite, 768-1200px EN butonu, 0,01 virgüllü emir ve DOGE grafik basamağı", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    await setupMockApi(page, state);
+
+    // 1) Karşılama sayfası TR ve EN'de 12 Parite / 12 Pairs yazar ve 768-1200px aralığında EN butonu taşmaz
+    for (const width of [768, 900, 1024, 1199, 1200]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await expect(page.getByText("12 Parite")).toBeVisible();
+      await expect(page.getByText("5 Parite")).toHaveCount(0);
+
+      const enBtn = page.getByRole("button", { name: "EN", exact: true });
+      await expect(enBtn).toBeVisible();
+      const box = await enBtn.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+      const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+      expect(scrollWidth).toBeLessThanOrEqual(width + 1);
+    }
+
+    await page.getByRole("button", { name: "EN", exact: true }).click();
+    await expect(page.getByText("12 Pairs")).toBeVisible();
+    await expect(page.getByText("5 Pairs")).toHaveCount(0);
+    await page.getByRole("button", { name: "TR", exact: true }).click();
+
+    // 2) Market: geçersiz girişte uyarı görünür; 0,01 ile önizleme ve emir gönderimi çalışır
+    state.loggedIn = true;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.route("**/api/markets", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: "100000.00000000",
+            ask: "100010.00000000",
+            spread: "10.00000000",
+            received_at: "2026-12-16T12:00:00.000Z",
+            tradeable: true,
+            step_size: "0.00001000",
+            min_qty: "0.00001000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
+          },
+          {
+            symbol: "DOGEUSDT",
+            bid: "0.04280000",
+            ask: "0.04285000",
+            spread: "0.00005000",
+            received_at: "2026-12-16T12:00:00.000Z",
+            tradeable: true,
+            step_size: "1.00000000",
+            min_qty: "1.00000000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
+          },
+        ]),
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".market-table-column .market-table tbody tr", { hasText: "BTC/USDT" })).toBeVisible();
+
+    const qtyInput = page.locator("#order-quantity");
+    const submitBtn = page.getByRole("button", { name: "Emri ver" });
+
+    await qtyInput.fill("abc");
+    await expect(page.getByText(/Geçerli bir pozitif sayı girin/)).toBeVisible();
+    await expect(submitBtn).toBeDisabled();
+
+    await qtyInput.fill("0,01");
+    await expect(page.locator(".order-preview")).toContainText("Miktar: 0.01000");
+    await expect(page.locator(".order-preview")).toContainText("1,001.10 USDT");
+    await expect(submitBtn).toBeEnabled();
+    await submitBtn.click();
+    await expect(page.getByText(/Emir gerçekleşti: 0\.01 BTCUSDT/)).toBeVisible();
+
+    // 3) Portföy: DOGE mum grafiği fiyat ekseni en az 5 basamakla (precision=5) kurulur
+    await page.route("**/api/markets/DOGEUSDT/candles*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            open_time: "2026-12-16T11:00:00.000Z",
+            open: "0.04281",
+            high: "0.04289",
+            low: "0.04278",
+            close: "0.04285",
+            volume: "10000",
+          },
+        ]),
+      });
+    });
+
+    await page.goto("/portfolio", { waitUntil: "domcontentloaded" });
+    const select = page.locator("select.select-input");
+    await expect(select).toBeEnabled();
+    await select.selectOption("DOGEUSDT");
+    await expect(page.getByTestId("candlestick-chart")).toHaveAttribute("data-price-precision", "5");
+  });
 });
