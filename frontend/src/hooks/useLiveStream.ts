@@ -41,9 +41,14 @@ export type SharedStreamState = {
  * Sekme başına tek paylaşılan SSE (`/api/stream`) bağlantısı.
  * Tüm bileşenler (Navbar, Market, Portfolio, LiveNotifications) aynı EventSource'u paylaşır.
  */
+const SSE_RECONNECT_BASE_MS = 1000;
+const SSE_RECONNECT_MAX_MS = 10000;
+
 let sharedEventSource: EventSource | null = null;
 let sharedHasServerStatus = false;
 let sharedAuthKey: string | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttempt = 0;
 const subscribers = new Set<StreamHandlers>();
 
 let sharedState: SharedStreamState = {
@@ -59,7 +64,33 @@ function emitState() {
   }
 }
 
+function clearReconnectTimer() {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect() {
+  if (subscribers.size === 0 || reconnectTimer !== null) return;
+  const delayMs = Math.min(SSE_RECONNECT_BASE_MS * 2 ** reconnectAttempt, SSE_RECONNECT_MAX_MS);
+  reconnectAttempt += 1;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (subscribers.size === 0 || sharedEventSource) return;
+    sharedState = {
+      ...sharedState,
+      status: "Yeniden bağlanıyor...",
+      hasMarketStatus: false,
+    };
+    emitState();
+    openSharedEventSource();
+  }, delayMs);
+}
+
 function closeSharedEventSource() {
+  clearReconnectTimer();
+  reconnectAttempt = 0;
   if (sharedEventSource) {
     sharedEventSource.close();
     sharedEventSource = null;
@@ -69,12 +100,15 @@ function closeSharedEventSource() {
 
 function openSharedEventSource() {
   if (sharedEventSource || typeof EventSource === "undefined") return;
+  clearReconnectTimer();
   sharedHasServerStatus = false;
   const es = new EventSource("/api/stream", { withCredentials: true });
   sharedEventSource = es;
 
   es.onopen = () => {
     if (sharedEventSource !== es) return;
+    reconnectAttempt = 0;
+    clearReconnectTimer();
     if (!sharedHasServerStatus) {
       sharedState = { ...sharedState, status: "Canlı bağlantı aktif" };
       emitState();
@@ -150,12 +184,18 @@ function openSharedEventSource() {
   es.onerror = () => {
     if (sharedEventSource !== es) return;
     sharedHasServerStatus = false;
+    const isClosed = es.readyState === EventSource.CLOSED;
     sharedState = {
       ...sharedState,
-      status: es.readyState === EventSource.CLOSED ? "Bağlantı hatası" : "Yeniden bağlanıyor...",
+      status: isClosed ? "Bağlantı hatası" : "Yeniden bağlanıyor...",
       hasMarketStatus: false,
     };
     emitState();
+    if (isClosed) {
+      es.close();
+      sharedEventSource = null;
+      scheduleReconnect();
+    }
   };
 }
 
@@ -163,7 +203,7 @@ function openSharedEventSource() {
 export function syncStreamAuth(userId: string | null) {
   if (sharedAuthKey === userId) return;
   sharedAuthKey = userId;
-  if (sharedEventSource) {
+  if (sharedEventSource || reconnectTimer !== null) {
     closeSharedEventSource();
     if (subscribers.size > 0) {
       openSharedEventSource();
