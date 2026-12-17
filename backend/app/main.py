@@ -22,7 +22,7 @@ from app.market.binance import get_binance_provider
 from app.market.candles import get_candle_store, get_kline_stream, sync_candles
 from app.market.clock import Clock, SystemClock
 from app.market.exchange_info import sync_assets
-from app.market.guard import QuoteGuard
+from app.market.guard import QuoteGuard, configure_quote_guard, get_quote_guard, reset_quote_guard
 from app.market.provider import QuoteStore, get_quote_store
 from app.market.router import router as market_router
 from app.middleware import BodySizeLimitMiddleware
@@ -50,6 +50,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await sync_assets()
     market_task = None
     kline_task = None
+    provider = None
     if settings.market_source == "live":
         await sync_candles()
         provider = get_binance_provider()
@@ -69,12 +70,21 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         provider = get_random_walk_provider()
         provider.load_snapshot()
         market_task = asyncio.create_task(provider.run_forever())
+    if provider is not None:
+        configure_quote_guard(
+            store=get_quote_store(),
+            stale_seconds=settings.quote_stale_seconds,
+            symbols=settings.symbol_list,
+            provider=provider,
+            source=settings.market_source,
+        )
     snapshot_task = asyncio.create_task(run_snapshot_loop())
     trigger_task = asyncio.create_task(run_trigger_loop())
     try:
         yield
     finally:
         get_quote_store().set_on_update(None)
+        reset_quote_guard()
         for task in (market_task, kline_task, snapshot_task, trigger_task):
             if task is not None:
                 task.cancel()
@@ -176,6 +186,7 @@ async def ready(
     settings: Annotated[Settings, Depends(get_settings)],
     store: Annotated[QuoteStore, Depends(get_quote_store)],
     clock: Annotated[Clock, Depends(get_ready_clock)],
+    quote_guard: Annotated[QuoteGuard, Depends(get_quote_guard)],
 ) -> ReadyOut:
     """Sistem hazırlık kontrolü: veritabanı + piyasa durumu. DB erişilemezse 503 döner."""
     guard = QuoteGuard(
@@ -183,6 +194,8 @@ async def ready(
         clock=clock,
         stale_seconds=settings.quote_stale_seconds,
         symbols=settings.symbol_list,
+        provider=quote_guard.provider,
+        source=settings.market_source,
     )
     symbols_open = sum(1 for sym in settings.symbol_list if guard.is_tradeable(sym))
     if not db_ok:

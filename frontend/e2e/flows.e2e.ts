@@ -1869,7 +1869,78 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(submitBtn).toBeEnabled();
   });
 
-  test("Akış 22 (#178): 12 Parite, 768-1200px EN butonu, 0,01 virgüllü emir ve DOGE grafik basamağı", async ({
+  test("Akış 22 (#175): /me 503 hatasında oturum düşmez, 401'de çıkış yapar; SSE CLOSED olunca otomatik yeniden bağlanır", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    state.loggedIn = true;
+    await setupMockApi(page, state);
+
+    let meMode: "ok" | "503" | "401" = "ok";
+    await page.route("**/api/me", async (route) => {
+      if (meMode === "503") {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "SERVICE_UNAVAILABLE", message: "Geçici hata" } }),
+        });
+        return;
+      }
+      if (meMode === "401") {
+        await route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "NOT_AUTHENTICATED", message: "Oturum doldu" } }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+
+    let streamClosed = false;
+    await page.route("**/api/stream", async (route) => {
+      if (streamClosed) {
+        await route.fulfill({
+          status: 503,
+          headers: {
+            "x-mock-sse-disconnect": "1",
+            "x-mock-sse-closed": "1",
+          },
+          body: "",
+        });
+        return;
+      }
+      await route.fallback();
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText(/Veri durumu: Canlı bağlantı aktif/)).toBeVisible();
+    await expect(page.getByText(state.email)).toBeVisible();
+
+    // 1) SSE CLOSED durumuna düşer -> "Bağlantı hatası" gösterir; sunucu dönünce sayfa yenilemeden otomatik yeniden bağlanır
+    streamClosed = true;
+    await expect(page.getByText(/Veri durumu: Bağlantı hatası/)).toBeVisible({ timeout: 5000 });
+    streamClosed = false;
+    await expect(page.getByText(/Veri durumu: Canlı bağlantı aktif/)).toBeVisible({ timeout: 10000 });
+
+    // 2) Emir sonrası refreshMe -> /me 503 dönünce kullanıcı oturumda kalır (login'e atılmaz)
+    meMode = "503";
+    await page.locator("#order-quantity").fill("0.01");
+    await page.getByRole("button", { name: "Emri ver" }).click();
+    await expect(page.getByText(/Emir gerçekleşti: 0\.01 BTCUSDT/)).toBeVisible();
+    await expect(page).toHaveURL(/\/market$/);
+    await expect(page.getByText(state.email)).toBeVisible();
+
+    // 3) /me 401 dönünce kullanıcı oturumdan düşer (artık /market'te değil, Giriş Yap görünür)
+    meMode = "401";
+    await page.locator("#order-quantity").fill("0.01");
+    await page.getByRole("button", { name: "Emri ver" }).click();
+    await expect(page).not.toHaveURL(/\/market$/, { timeout: 10000 });
+    await expect(page.getByText(state.email)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Giriş Yap" })).toBeVisible();
+  });
+
+  test("Akış 23 (#178): 12 Parite, 768-1200px EN butonu, 0,01 virgüllü emir ve DOGE grafik basamağı", async ({
     page,
   }) => {
     const state = createInitialState();

@@ -76,7 +76,7 @@ export default function Login() {
           />
 
           {error && (
-            <p role="alert" style={{ color: "#f87171", margin: "4px 0", fontSize: "14px" }}>
+            <p role="alert" className="order-error">
               {error}
             </p>
           )}

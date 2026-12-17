@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { subscribeSharedStream, type SharedStreamState } from "./useLiveStream";
 
 type Listener = (event: Event | MessageEvent) => void;
@@ -70,6 +70,7 @@ describe("useLiveStream / subscribeSharedStream (#138)", () => {
   afterEach(() => {
     unsubscribe?.();
     unsubscribe = null;
+    vi.useRealTimers();
     globalThis.EventSource = originalEventSource;
   });
 
@@ -125,5 +126,73 @@ describe("useLiveStream / subscribeSharedStream (#138)", () => {
       status: "Bağlantı hatası",
       hasMarketStatus: false,
     });
+  });
+
+  it("CLOSED olunca üstel bekleme (1s -> 2s -> 4s -> 8s -> 10s) ile yeniden bağlanır ve açılınca sıfırlanır (#175)", () => {
+    vi.useFakeTimers();
+    const states: SharedStreamState[] = [];
+    unsubscribe = subscribeSharedStream({
+      onStateChange: (next) => states.push(next),
+    });
+
+    expect(MockEventSource.instances).toHaveLength(1);
+    MockEventSource.instances[0].emitOpen();
+    MockEventSource.instances[0].emitEvent("market_status", { state: "HEALTHY", symbols_closed: [] });
+
+    // 1. kopma (CLOSED) -> 1000ms sonra yeni EventSource açılır
+    MockEventSource.instances[0].emitError(MockEventSource.CLOSED);
+    expect(states.at(-1)?.status).toBe("Bağlantı hatası");
+    vi.advanceTimersByTime(999);
+    expect(MockEventSource.instances).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(MockEventSource.instances).toHaveLength(2);
+    expect(states.at(-1)?.status).toBe("Yeniden bağlanıyor...");
+
+    // 2. kopma -> 2000ms bekleme
+    MockEventSource.instances[1].emitError(MockEventSource.CLOSED);
+    vi.advanceTimersByTime(1999);
+    expect(MockEventSource.instances).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(MockEventSource.instances).toHaveLength(3);
+
+    // 3. kopma -> 4000ms, 4. kopma -> 8000ms, 5. kopma -> 10000ms tavan
+    MockEventSource.instances[2].emitError(MockEventSource.CLOSED);
+    vi.advanceTimersByTime(4000);
+    expect(MockEventSource.instances).toHaveLength(4);
+
+    MockEventSource.instances[3].emitError(MockEventSource.CLOSED);
+    vi.advanceTimersByTime(8000);
+    expect(MockEventSource.instances).toHaveLength(5);
+
+    MockEventSource.instances[4].emitError(MockEventSource.CLOSED);
+    vi.advanceTimersByTime(9999);
+    expect(MockEventSource.instances).toHaveLength(5);
+    vi.advanceTimersByTime(1);
+    expect(MockEventSource.instances).toHaveLength(6);
+
+    // Yeniden açılıp HEALTHY gelince durum düzelir ve bekleme 1000ms'ye sıfırlanır
+    MockEventSource.instances[5].emitOpen();
+    MockEventSource.instances[5].emitEvent("market_status", { state: "HEALTHY", symbols_closed: [] });
+    expect(states.at(-1)).toMatchObject({
+      status: "Canlı bağlantı aktif",
+      hasMarketStatus: true,
+    });
+
+    MockEventSource.instances[5].emitError(MockEventSource.CLOSED);
+    vi.advanceTimersByTime(1000);
+    expect(MockEventSource.instances).toHaveLength(7);
+  });
+
+  it("abone kalmayınca bekleyen CLOSED yeniden bağlanma zamanlayıcısı iptal edilir (#175)", () => {
+    vi.useFakeTimers();
+    unsubscribe = subscribeSharedStream({});
+    expect(MockEventSource.instances).toHaveLength(1);
+
+    MockEventSource.instances[0].emitError(MockEventSource.CLOSED);
+    unsubscribe();
+    unsubscribe = null;
+
+    vi.advanceTimersByTime(15000);
+    expect(MockEventSource.instances).toHaveLength(1);
   });
 });

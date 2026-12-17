@@ -574,7 +574,16 @@ export default function Market() {
       </div>
 
       <div className="market-notice">
-        {isLive ? "🟢" : status === "Bağlanıyor..." || status === "Yeniden bağlanıyor..." ? "🟡" : "🔴"}{" "}
+        <span
+          className={`status-dot ${
+            isLive
+              ? "status-dot-live"
+              : status === "Bağlanıyor..." || status === "Yeniden bağlanıyor..."
+                ? "status-dot-warn"
+                : "status-dot-down"
+          }`}
+          aria-hidden="true"
+        />
         {en
           ? `Stream status: ${isLive ? "Live connection active" : status}. ${
               !isLive ? "Live price feed disconnected." : "Select a coin from the table to place an order."
@@ -1163,7 +1172,7 @@ export default function Market() {
                     {a.status === "ACTIVE" ? (
                       <span className="price-up">{en ? "Active" : "Aktif"}</span>
                     ) : (
-                      <span style={{ color: "#fbbf24", fontWeight: 600 }}>
+                      <span className="alert-triggered-badge">
                         {en
                           ? `Triggered${a.triggered_price ? ` (${formatMoney(a.triggered_price, digitsOf(a.symbol))})` : ""}`
                           : `Tetiklendi${a.triggered_price ? ` (${formatMoney(a.triggered_price, digitsOf(a.symbol))})` : ""}`}
