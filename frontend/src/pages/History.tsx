@@ -243,7 +243,7 @@ export default function TradeHistory() {
               {en ? "Refresh" : "Yenile"}
             </button>
             {loading && trades.length === 0 && (
-              <span style={{ color: "#94a3b8", fontSize: 13 }}> {en ? "Loading..." : "Yükleniyor..."}</span>
+              <span className="text-muted-sm"> {en ? "Loading..." : "Yükleniyor..."}</span>
             )}
           </div>
         </>
@@ -299,7 +299,7 @@ export default function TradeHistory() {
               {en ? "Refresh" : "Yenile"}
             </button>
             {transfersLoading && transfers.length === 0 && (
-              <span style={{ color: "#94a3b8", fontSize: 13 }}>
+              <span className="text-muted-sm">
                 {en ? "Loading..." : "Yükleniyor..."}
               </span>
             )}

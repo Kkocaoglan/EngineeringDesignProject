@@ -28,38 +28,17 @@ export const Navbar: FC = () => {
     navigate("/");
   };
 
-  const navLinkStyle = (path: string) => {
-    const active = location.pathname === path;
-    return {
-      color: active ? "#38bdf8" : "#cbd5e1",
-      background: active ? "rgba(56, 189, 248, 0.12)" : "transparent",
-      border: active ? "1px solid rgba(56, 189, 248, 0.25)" : "1px solid transparent",
-      textDecoration: "none",
-      fontWeight: active ? 600 : 500,
-      fontSize: "15px",
-      padding: "7px 16px",
-      borderRadius: "8px",
-      transition: "all 0.15s ease",
-      letterSpacing: "-0.01em",
-    } as const;
-  };
+  const navLinkClass = (path: string) =>
+    `navbar-link${location.pathname === path ? " active" : ""}`;
 
   return (
-    <header style={{ background: "#111827", borderBottom: "1px solid #1e293b" }}>
+    <header className="site-header">
       {/* REPLAY / SİMÜLASYON modu sabit turuncu uyarı bandı (Rehber 2.10 & 2.15) */}
       {marketSource !== null && marketSource !== "live" && (
         <div
           role="status"
           data-testid="replay-banner"
-          style={{
-            background: "#ea580c",
-            color: "#ffffff",
-            padding: "8px 12px",
-            textAlign: "center",
-            fontSize: "13px",
-            fontWeight: 600,
-            borderBottom: "1px solid #c2410c",
-          }}
+          className="site-replay-banner"
         >
           {marketSource === "replay"
             ? en
@@ -72,17 +51,7 @@ export const Navbar: FC = () => {
       )}
 
       {/* Sabit uyarı bandı (Rehber Şartı) */}
-      <div
-        style={{
-          background: "#080d18",
-          color: "#94a3b8",
-          padding: "7px 14px",
-          textAlign: "center",
-          fontSize: "12.5px",
-          borderBottom: "1px solid #1e293b",
-          letterSpacing: "0.01em",
-        }}
-      >
+      <div className="site-disclaimer">
         {en
           ? "Virtual balance — No real money or assets — Not investment advice. Data source: Binance."
           : "Sanal bakiye — Gerçek para ve varlık yoktur — Yatırım tavsiyesi değildir. Veri kaynağı: Binance."}
@@ -92,41 +61,27 @@ export const Navbar: FC = () => {
         <div className="navbar-group">
           <Link
             to={user ? "/market" : "/"}
-            style={{
-              textDecoration: "none",
-              color: "#f8fafc",
-              fontWeight: 700,
-              fontSize: "18px",
-              display: "flex",
-              alignItems: "center",
-              gap: "10px",
-              letterSpacing: "-0.02em",
-            }}
+            className="navbar-brand"
           >
             <img
               src="/logo.png"
               alt=""
               width={34}
               height={34}
-              style={{
-                borderRadius: "8px",
-                objectFit: "cover",
-                display: "block",
-                flexShrink: 0,
-              }}
+              className="navbar-brand-logo"
             />
             {en ? "Virtual Portfolio" : "Sanal Portföy"}
           </Link>
 
           {user && (
             <div className="navbar-links">
-              <Link to="/market" style={navLinkStyle("/market")}>
+              <Link to="/market" className={navLinkClass("/market")}>
                 {en ? "Markets" : "Piyasa"}
               </Link>
-              <Link to="/portfolio" style={navLinkStyle("/portfolio")}>
+              <Link to="/portfolio" className={navLinkClass("/portfolio")}>
                 {en ? "Portfolio" : "Portföy"}
               </Link>
-              <Link to="/history" style={navLinkStyle("/history")}>
+              <Link to="/history" className={navLinkClass("/history")}>
                 {en ? "History" : "Geçmiş"}
               </Link>
             </div>
@@ -135,45 +90,18 @@ export const Navbar: FC = () => {
 
         <div className="navbar-actions">
           {/* Dil Seçici (TR | EN) */}
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              background: "#0f172a",
-              border: "1px solid #24324a",
-              borderRadius: "999px",
-              padding: "2px",
-            }}
-          >
+          <div className="navbar-lang-switch">
             <button
               type="button"
               onClick={() => setLang("tr")}
-              style={{
-                border: "none",
-                background: !en ? "#1e293b" : "transparent",
-                color: !en ? "#38bdf8" : "#94a3b8",
-                fontWeight: 700,
-                fontSize: "12px",
-                padding: "4px 10px",
-                borderRadius: "999px",
-                cursor: "pointer",
-              }}
+              className={`navbar-lang-btn${!en ? " active" : ""}`}
             >
               TR
             </button>
             <button
               type="button"
               onClick={() => setLang("en")}
-              style={{
-                border: "none",
-                background: en ? "#1e293b" : "transparent",
-                color: en ? "#38bdf8" : "#94a3b8",
-                fontWeight: 700,
-                fontSize: "12px",
-                padding: "4px 10px",
-                borderRadius: "999px",
-                cursor: "pointer",
-              }}
+              className={`navbar-lang-btn${en ? " active" : ""}`}
             >
               EN
             </button>
@@ -185,8 +113,8 @@ export const Navbar: FC = () => {
                 <span className="navbar-user-email" title={user.email}>
                   {user.email}
                 </span>
-                <span style={{ color: "#334155" }}>|</span>
-                <strong style={{ color: "#38bdf8", fontVariantNumeric: "tabular-nums" }}>
+                <span className="navbar-divider">|</span>
+                <strong className="navbar-cash">
                   {formatCash(displayCash)} USDT
                 </strong>
                 {reservedCash && (
@@ -213,52 +141,23 @@ export const Navbar: FC = () => {
               </button>
               <button
                 onClick={handleLogout}
-                style={{
-                  background: "#1e293b",
-                  color: "#e2e8f0",
-                  border: "1px solid #334155",
-                  padding: "7px 14px",
-                  borderRadius: "8px",
-                  cursor: "pointer",
-                  fontSize: "13.5px",
-                  fontWeight: 500,
-                }}
+                className="navbar-logout-btn"
               >
                 {en ? "Log Out" : "Çıkış Yap"}
               </button>
               {walletOpen && <WalletModal onClose={() => setWalletOpen(false)} />}
             </>
           ) : (
-            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <div className="navbar-auth-actions">
               <Link
                 to="/login"
-                style={{
-                  color: "#f8fafc",
-                  background: "transparent",
-                  border: "1px solid #475569",
-                  textDecoration: "none",
-                  padding: "8px 20px",
-                  borderRadius: "999px",
-                  fontSize: "14px",
-                  fontWeight: 600,
-                  letterSpacing: "-0.01em",
-                }}
+                className="navbar-login-btn"
               >
                 {en ? "Log In" : "Giriş Yap"}
               </Link>
               <Link
                 to="/register"
-                style={{
-                  background: "linear-gradient(135deg, #00c6ff 0%, #0072ff 100%)",
-                  color: "#ffffff",
-                  textDecoration: "none",
-                  padding: "8px 22px",
-                  borderRadius: "999px",
-                  fontWeight: 700,
-                  fontSize: "14px",
-                  letterSpacing: "-0.01em",
-                  boxShadow: "0 4px 14px rgba(0, 140, 255, 0.35)",
-                }}
+                className="navbar-signup-btn"
               >
                 {en ? "Sign Up" : "Kayıt Ol"}
               </Link>
