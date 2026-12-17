@@ -166,12 +166,10 @@ select {
 }
 
 .navbar-brand-logo {
-  border-radius: 9px;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   flex-shrink: 0;
-  border: 1px solid rgba(240, 135, 38, 0.42);
-  box-shadow: 0 0 16px rgba(217, 59, 22, 0.28);
+  filter: drop-shadow(0 0 10px rgba(240, 135, 38, 0.32));
 }
 
 .navbar-links {
@@ -411,20 +409,20 @@ select {
 
 .login-logo-img {
   display: block;
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
-  object-fit: cover;
-  border: 1px solid rgba(240, 135, 38, 0.45);
-  box-shadow: 0 6px 24px rgba(217, 59, 22, 0.3);
+  width: 144px;
+  height: 90px;
+  margin: 0 auto 4px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 18px rgba(217, 59, 22, 0.3));
 }
 
 .login-card h1 {
-  margin: 20px 0 6px;
+  margin: 14px 0 6px;
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.03em;
   color: var(--text-bright);
+  text-align: center;
 }
 
 .login-subtitle {
@@ -432,6 +430,7 @@ select {
   margin: 0 0 26px;
   font-size: 14px;
   line-height: 1.5;
+  text-align: center;
 }
 
 .login-card form {
