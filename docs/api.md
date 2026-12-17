@@ -127,7 +127,8 @@ alarm = {"id","symbol","direction","price","status":"ACTIVE|TRIGGERED|CANCELLED"
          "triggered_at","triggered_price"}
 → 422 TOO_MANY_ALERTS (hesap başına en fazla 20 aktif) · 422 FILTER_VIOLATION (bilinmeyen sembol)
 GET /alerts → 200 [alarm]   (önce aktifler, sonra son 20 tetiklenen)
-DELETE /alerts/{id} → 200 {alarm, status:"CANCELLED"} · 404 ALERT_NOT_FOUND · 409 ALERT_NOT_ACTIVE (yalnızca ACTIVE alarm iptal edilir; tetiklenen alarmın geçmişi korunur)
+DELETE /alerts/triggered → 200 {"cleared": N} (kullanıcının kendi TRIGGERED alarmlarını CANCELLED yaparak listeden temizler; ACTIVE alarmlara ve başka kullanıcılara dokunmaz, idempotent)
+DELETE /alerts/{id} → 200 {alarm, status:"CANCELLED"} · 404 ALERT_NOT_FOUND · 409 ALERT_NOT_ACTIVE (yalnızca ACTIVE alarm iptal edilir; tekil tetiklenen alarmda 409)
 Tetiklenme: ABOVE için bid >= price, BELOW için bid <= price; yalnızca taze fiyatla ve bir kez.
 
 ## Portföy (K3)
@@ -169,3 +170,4 @@ event: order_updated     data: {emir}    (FILLED, REJECTED, CANCELLED olunca; ya
 | 16 Ara | #71 | `GET /markets`: `step_size`, `min_qty`, `min_notional` (assets tablosundan, yoksa `null`) ve `fee_rate` alanları eklendi |
 | 16 Ara | #70 | `GET /portfolio` ve SSE `portfolio_updated`: bayat fiyatla değerleme durumu için `stale: bool` eklendi |
 | 17 Ara | #184 | Kayıtta isteğe bağlı `username` (`UserOut`/`MeOut` yanıtlarında `username`, `409 USERNAME_TAKEN`) ve şifre gücü doğrulaması (en az 1 harf + 1 rakam) eklendi |
+| 17 Ara | #187 | `DELETE /alerts/triggered`: kullanıcının tetiklenen fiyat alarmlarını temizleme ucu eklendi |
