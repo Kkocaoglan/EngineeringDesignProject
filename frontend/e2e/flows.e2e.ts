@@ -2110,4 +2110,109 @@ test.describe("Sanal Portföy Uçtan Uca (E2E) Test Akışları (Görev 2.11)", 
     await expect(page.getByText("Failed to load trade history.")).toBeVisible();
     await expect(page.getByText("İşlem geçmişi alınamadı.")).toHaveCount(0);
   });
+
+  test("Akış 25 (#179): Landing SSS akordeonu (aria-controls/TR-EN) ve çoklu SOL ikonunda benzersiz SVG gradient ID", async ({
+    page,
+  }) => {
+    const state = createInitialState();
+    await setupMockApi(page, state);
+
+    // 1) Karşılama sayfasında SSS akordeonu aç-kapa + aria-controls + TR/EN geçişi
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "Sıkça Sorulan Sorular" })).toBeVisible();
+
+    const firstTrigger = page.locator("#landing-faq-trigger-0");
+    await expect(firstTrigger).toHaveAttribute("aria-expanded", "false");
+    await expect(firstTrigger).toHaveAttribute("aria-controls", "landing-faq-panel-0");
+    await expect(page.locator("#landing-faq-panel-0")).toHaveCount(0);
+
+    await firstTrigger.click();
+    await expect(firstTrigger).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#landing-faq-panel-0")).toBeVisible();
+    await expect(page.locator("#landing-faq-panel-0")).toContainText("10,000 USDT");
+
+    // EN moduna geçince SSS başlığı ve açık panel İngilizce olur
+    await page.getByRole("button", { name: "EN", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Frequently Asked Questions" })).toBeVisible();
+    await expect(page.locator("#landing-faq-panel-0")).toContainText("virtual balance");
+
+    // Tekrar tıklayınca kapanır
+    await firstTrigger.click();
+    await expect(firstTrigger).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#landing-faq-panel-0")).toHaveCount(0);
+    await page.getByRole("button", { name: "TR", exact: true }).click();
+
+    // 2) Piyasa, Açık Emirler ve Alarmlar aynı anda SOLUSDT gösterdiğinde DOM'da duplicate gradient ID oluşmaz
+    state.loggedIn = true;
+    state.openOrders = [
+      {
+        order_id: "o-sol-1",
+        status: "OPEN",
+        type: "LIMIT",
+        side: "BUY",
+        symbol: "SOLUSDT",
+        quantity: "1.00000000",
+        limit_price: "120.00000000",
+        stop_price: null,
+        reject_reason: null,
+        trade_id: null,
+        created_at: "2026-12-17T08:00:00.000Z",
+      },
+    ];
+    state.alerts = [
+      {
+        id: "a-sol-1",
+        symbol: "SOLUSDT",
+        direction: "ABOVE",
+        price: "200.00000000",
+        status: "ACTIVE",
+        created_at: "2026-12-17T08:00:00.000Z",
+        triggered_at: null,
+        triggered_price: null,
+      },
+    ];
+    await page.route("**/api/markets", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            symbol: "BTCUSDT",
+            bid: "100000.00000000",
+            ask: "100010.00000000",
+            spread: "10.00000000",
+            received_at: "2026-12-17T08:00:00.000Z",
+            tradeable: true,
+            step_size: "0.00001000",
+            min_qty: "0.00001000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
+          },
+          {
+            symbol: "SOLUSDT",
+            bid: "150.00000000",
+            ask: "150.20000000",
+            spread: "0.20000000",
+            received_at: "2026-12-17T08:00:00.000Z",
+            tradeable: true,
+            step_size: "0.01000000",
+            min_qty: "0.01000000",
+            min_notional: "5.00000000",
+            fee_rate: "0.00100000",
+          },
+        ]),
+      });
+    });
+
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".market-table-column .market-table tbody tr", { hasText: "SOL/USDT" })).toBeVisible();
+    await expect(page.getByTestId("open-orders-section")).toContainText("SOL/USDT");
+    await expect(page.getByTestId("alerts-section")).toContainText("SOL/USDT");
+
+    const gradientIds = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("svg.coin-icon linearGradient[id]")).map((el) => el.id)
+    );
+    expect(gradientIds.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(gradientIds).size).toBe(gradientIds.length);
+  });
 });

@@ -9,6 +9,7 @@ import {
   type PriceAlert,
 } from "../api/client";
 import { AlertModal } from "../components/AlertModal";
+import { CoinIcon } from "../components/CoinIcon";
 import {
   ALERT_TRIGGERED_EVENT,
   ORDER_UPDATED_EVENT,
@@ -640,15 +641,20 @@ export default function Market() {
                     }}
                   >
                     <td>
-                      <strong>{pair}</strong>
-                      <span className="market-coin-name">{getCoinName(coin.symbol)}</span>
-                      {!isLive ? (
-                        <span className="market-row-closed">
-                          {en ? "Offline — trading halted" : "Bağlantı yok — işleme kapalı"}
-                        </span>
-                      ) : coinClosed ? (
-                        <span className="market-row-closed">{en ? "Trading closed" : "İşleme kapalı"}</span>
-                      ) : null}
+                      <div className="market-coin-cell">
+                        <CoinIcon symbol={coin.symbol} />
+                        <div className="market-coin-info">
+                          <strong>{pair}</strong>
+                          <span className="market-coin-name">{getCoinName(coin.symbol)}</span>
+                          {!isLive ? (
+                            <span className="market-row-closed">
+                              {en ? "Offline — trading halted" : "Bağlantı yok — işleme kapalı"}
+                            </span>
+                          ) : coinClosed ? (
+                            <span className="market-row-closed">{en ? "Trading closed" : "İşleme kapalı"}</span>
+                          ) : null}
+                        </div>
+                      </div>
                     </td>
                     <td key={`ask-${coin.tick}`} className={`num-col ${effect}`}>{fmt(coin.ask, d)}</td>
                     <td key={`bid-${coin.tick}`} className={`num-col ${effect}`}>{fmt(coin.bid, d)}</td>
@@ -1086,7 +1092,10 @@ export default function Market() {
               {openOrders.map((o) => (
                 <tr key={o.order_id}>
                   <td>
-                    <strong>{formatPair(o.symbol)}</strong>
+                    <div className="market-coin-cell">
+                      <CoinIcon symbol={o.symbol} size={22} />
+                      <strong>{formatPair(o.symbol)}</strong>
+                    </div>
                   </td>
                   <td>{o.type === "STOP" ? (en ? "Stop-loss" : "Stop-zarar") : "Limit"}</td>
                   <td className={o.side === "BUY" ? "price-up" : "price-down"}>
@@ -1154,7 +1163,10 @@ export default function Market() {
               {[...activeAlerts, ...triggeredAlerts].map((a) => (
                 <tr key={a.id}>
                   <td>
-                    <strong>{formatPair(a.symbol)}</strong>
+                    <div className="market-coin-cell">
+                      <CoinIcon symbol={a.symbol} size={22} />
+                      <strong>{formatPair(a.symbol)}</strong>
+                    </div>
                   </td>
                   <td>
                     {a.direction === "ABOVE"
