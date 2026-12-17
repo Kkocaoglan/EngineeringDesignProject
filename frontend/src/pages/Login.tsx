@@ -25,7 +25,11 @@ export default function Login() {
       navigate("/market");
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message);
+        if (en && err.code === "INVALID_CREDENTIALS") {
+          setError("Invalid email or password.");
+        } else {
+          setError(err.message);
+        }
       } else {
         setError(
           en
@@ -57,6 +61,7 @@ export default function Login() {
           <input
             id="email"
             type="email"
+            autoComplete="email"
             placeholder={en ? "you@example.com" : "ornek@mail.com"}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
@@ -68,6 +73,7 @@ export default function Login() {
           <input
             id="password"
             type="password"
+            autoComplete="current-password"
             placeholder={en ? "Enter your password" : "Şifreni gir"}
             value={password}
             onChange={(event) => setPassword(event.target.value)}

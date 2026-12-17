@@ -33,9 +33,24 @@ const COLORS = [
   "#474240",
 ];
 
-const ERROR_MESSAGES: Record<string, string> = {
-  NOT_AUTHENTICATED: "Oturumun kapanmış. Lütfen tekrar giriş yap.",
-};
+type PortfolioErrorCode = "NETWORK" | "NOT_AUTHENTICATED" | "GENERIC";
+
+function formatPortfolioError(code: string, fallback: "PORTFOLIO" | "HISTORY" | "CANDLES", en: boolean): string {
+  if (!code) return "";
+  if (code === "NETWORK") {
+    return en ? "Could not reach the server." : "Sunucuya ulaşılamadı.";
+  }
+  if (code === "NOT_AUTHENTICATED") {
+    return en ? "Your session has expired. Please log in again." : "Oturumun kapanmış. Lütfen tekrar giriş yap.";
+  }
+  if (fallback === "HISTORY") {
+    return en ? "Failed to load equity history." : "Değer geçmişi alınamadı.";
+  }
+  if (fallback === "CANDLES") {
+    return en ? "Failed to load candlestick data." : "Mum verisi alınamadı.";
+  }
+  return en ? "Failed to load portfolio data." : "Portföy verisi alınamadı.";
+}
 
 /* ---------- Tipler (docs/api.md) ---------- */
 type Position = {
@@ -58,7 +73,13 @@ type EquityPoint = { taken_at: string; equity: string };
 type Candle = { open_time: string; open: string; high: string; low: string; close: string };
 
 /* ---------- API ---------- */
-class ApiError extends Error {}
+class ApiError extends Error {
+  code: PortfolioErrorCode;
+  constructor(code: PortfolioErrorCode) {
+    super(code);
+    this.code = code;
+  }
+}
 
 function extractCode(data: unknown): string {
   const obj = data as Record<string, any> | null;
@@ -76,12 +97,12 @@ async function apiGet<T>(path: string): Promise<T> {
   try {
     res = await fetch(`${API_BASE}${path}`, { credentials: "include" });
   } catch {
-    throw new ApiError("Sunucuya ulaşılamadı.");
+    throw new ApiError("NETWORK");
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const code = extractCode(data);
-    throw new ApiError(ERROR_MESSAGES[code] ?? "Veri alınamadı.");
+    throw new ApiError(code === "NOT_AUTHENTICATED" || res.status === 401 ? "NOT_AUTHENTICATED" : "GENERIC");
   }
   return data as T;
 }
@@ -166,7 +187,7 @@ export default function Portfolio() {
         setPf(data);
         setPfError("");
       } catch (e) {
-        if (alive) setPfError(e instanceof ApiError ? e.message : "Portföy alınamadı.");
+        if (alive) setPfError(e instanceof ApiError ? e.code : "GENERIC");
       }
     }
     load();
@@ -188,7 +209,7 @@ export default function Portfolio() {
         setHistory(data);
         setHistError("");
       } catch (e) {
-        if (alive) setHistError(e instanceof ApiError ? e.message : "Değer geçmişi alınamadı.");
+        if (alive) setHistError(e instanceof ApiError ? e.code : "GENERIC");
       }
     }
     load();
@@ -310,7 +331,7 @@ export default function Portfolio() {
         series.setData(data as never); // time tipi kütüphanede özel bir sayı tipi
         chart.timeScale().fitContent();
       } catch (e) {
-        if (alive) setCandleError(e instanceof ApiError ? e.message : "Mum verisi alınamadı.");
+        if (alive) setCandleError(e instanceof ApiError ? e.code : "GENERIC");
       }
     })();
 
@@ -334,7 +355,7 @@ export default function Portfolio() {
   const pieSlices = useMemo(() => {
     if (!pf) return [];
     const rows = [
-      { name: "Nakit (USDT)", value: Number(pf.cash) },
+      { name: en ? "Cash (USDT)" : "Nakit (USDT)", value: Number(pf.cash) },
       ...openPositions.map((p) => ({ name: getBaseAsset(p.symbol), value: Number(p.market_value) })),
     ].filter((r) => r.value > 0);
 
@@ -357,7 +378,7 @@ export default function Portfolio() {
       offset += length;
       return slice;
     });
-  }, [pf, openPositions]);
+  }, [pf, openPositions, en]);
 
   const summary = pf
     ? [
@@ -384,7 +405,7 @@ export default function Portfolio() {
         </p>
       </div>
 
-      {pfError && <p className="order-error">{pfError}</p>}
+      {pfError && <p className="order-error">{formatPortfolioError(pfError, "PORTFOLIO", en)}</p>}
       {!pf && !pfError && <p>{en ? "Loading..." : "Yükleniyor..."}</p>}
 
       {pf && (
@@ -524,7 +545,7 @@ export default function Portfolio() {
           <h3>
             {en ? "Portfolio Equity (last 1 day, TRT)" : "Portföy değeri (son 1 gün, Türkiye saati)"}
           </h3>
-          {histError && <p className="order-error">{histError}</p>}
+          {histError && <p className="order-error">{formatPortfolioError(histError, "HISTORY", en)}</p>}
           {!histError && history.length === 0 ? (
             <p>{en ? "No equity history yet." : "Henüz değer geçmişi yok."}</p>
           ) : (
@@ -550,7 +571,7 @@ export default function Portfolio() {
             ))}
           </select>
         </h3>
-        {candleError && <p className="order-error">{candleError}</p>}
+        {candleError && <p className="order-error">{formatPortfolioError(candleError, "CANDLES", en)}</p>}
         <div
           ref={chartRef}
           data-testid="candlestick-chart"

@@ -3,8 +3,10 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/languageContextDef";
 import { ApiError } from "../api/client";
+import { validatePasswordStrength, validateUsernameInput } from "../utils/format";
 
 export default function Register() {
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -20,8 +22,15 @@ export default function Register() {
     event.preventDefault();
     setError("");
 
-    if (password.length < 8) {
-      setError(en ? "Password must be at least 8 characters." : "Şifre en az 8 karakter olmalıdır.");
+    const usernameError = validateUsernameInput(username, en);
+    if (usernameError) {
+      setError(usernameError);
+      return;
+    }
+
+    const passwordError = validatePasswordStrength(password, en);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
 
@@ -34,13 +43,19 @@ export default function Register() {
 
     try {
       // 1. Kayıt ol
-      await register(email, password);
+      await register(email, password, username.trim() || undefined);
       // 2. Otomatik giriş yap ve markete yönlendir
       await login(email, password);
       navigate("/market");
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message);
+        if (en && err.code === "USERNAME_TAKEN") {
+          setError("This username is already taken.");
+        } else if (en && err.code === "EMAIL_TAKEN") {
+          setError("An account with this email already exists.");
+        } else {
+          setError(err.message);
+        }
       } else {
         setError(
           en
@@ -68,10 +83,25 @@ export default function Register() {
         </p>
 
         <form onSubmit={handleSubmit}>
+          <label htmlFor="register-username">
+            {en ? "Username (optional)" : "Kullanıcı Adı (isteğe bağlı)"}
+          </label>
+          <input
+            id="register-username"
+            type="text"
+            autoComplete="username"
+            placeholder={en ? "e.g. trader_01" : "ör. trader_01"}
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            maxLength={32}
+            disabled={loading}
+          />
+
           <label htmlFor="register-email">{en ? "Email" : "E-posta"}</label>
           <input
             id="register-email"
             type="email"
+            autoComplete="email"
             placeholder={en ? "you@example.com" : "ornek@mail.com"}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
@@ -83,13 +113,19 @@ export default function Register() {
           <input
             id="register-password"
             type="password"
-            placeholder={en ? "At least 8 characters" : "En az 8 karakter"}
+            autoComplete="new-password"
+            placeholder={en ? "At least 8 characters, 1 letter & 1 number" : "En az 8 karakter, 1 harf ve 1 rakam"}
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             minLength={8}
             disabled={loading}
             required
           />
+          <p className="auth-field-hint" data-testid="password-strength-hint">
+            {en
+              ? "Must be at least 8 characters with at least one letter and one number."
+              : "En az 8 karakter olmalı, en az bir harf ve bir rakam içermelidir."}
+          </p>
 
           <label htmlFor="confirm-password">{en ? "Confirm Password" : "Şifre Tekrar"}</label>
           <input

@@ -64,8 +64,8 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
     await refreshMe();
   };
 
-  const register = async (email: string, pass: string) => {
-    await api.register(email, pass);
+  const register = async (email: string, pass: string, username?: string) => {
+    await api.register(email, pass, username);
   };
 
   const logout = async () => {

@@ -467,6 +467,29 @@ select {
   box-shadow: 0 0 0 3px rgba(240, 135, 38, 0.18);
 }
 
+.auth-field-hint {
+  margin: -2px 0 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+/* Chrome / Edge / Safari autofill koyu tema uyumu (#185) */
+.login-card input:-webkit-autofill,
+.login-card input:-webkit-autofill:hover,
+.login-card input:-webkit-autofill:focus,
+.login-card input:-webkit-autofill:active,
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px #080808 inset !important;
+  box-shadow: 0 0 0 1000px #080808 inset !important;
+  -webkit-text-fill-color: var(--text-bright) !important;
+  caret-color: var(--text-bright);
+  transition: background-color 9999s ease-in-out 0s;
+}
+
 .login-card button {
   margin-top: 8px;
   padding: 13px;
@@ -2000,8 +2023,8 @@ select {
 
 .toast-container {
   position: fixed;
-  top: 76px;
-  right: 16px;
+  bottom: 20px;
+  right: 20px;
   z-index: 1200;
   display: flex;
   flex-direction: column;
