@@ -104,7 +104,10 @@ async def test_clear_triggered_only_clears_own_triggered_alerts(client: AsyncCli
         symbols=["BTCUSDT", "ETHUSDT"],
     )
     await process_triggers_once(
-        store=store, quotes=guard, clock=clock, session_factory=SessionLocal
+        session_factory=SessionLocal,
+        quotes=guard,
+        clock=clock,
+        symbols=["BTCUSDT", "ETHUSDT"],
     )
 
     # Kullanıcı 1 ile tekrar giriş yap
