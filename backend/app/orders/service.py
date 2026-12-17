@@ -46,6 +46,19 @@ from app.stream.broadcaster import notify_order_updated, notify_portfolio_update
 
 OrderType = Literal["MARKET", "LIMIT", "STOP"]
 MAX_OPEN_ORDERS = 20
+OpenOrderErrorAction = Literal["RETRY", "REJECT"]
+
+# Açık LIMIT/STOP emir tetiklenirken oluşan AppError kodları için tek karar tablosu (#174):
+# - "RETRY": geçici piyasa/derinlik koşulu; emir OPEN kalır, sonraki tikte yeniden denenir.
+# - "REJECT": kalıcı hesap veya kural ihlali; emir REJECTED + reject_reason ile kapatılır.
+OPEN_ORDER_FILL_ERROR_POLICY: dict[str, OpenOrderErrorAction] = {
+    "DEPTH_EXCEEDED": "RETRY",
+    "QUOTE_STALE": "RETRY",
+    "PRICE_MOVED": "RETRY",
+    "INSUFFICIENT_FUNDS": "REJECT",
+    "INSUFFICIENT_POSITION": "REJECT",
+    "FILTER_VIOLATION": "REJECT",
+}
 
 
 @dataclass(frozen=True)
@@ -438,7 +451,8 @@ def _trigger_met(order: Order, quote: Quote) -> bool:
 async def fill_open_order(session: AsyncSession, order_id: uuid.UUID,
                           quotes: QuoteSource) -> dict[str, Any] | None:
     """Açık LIMIT/STOP emri taze fiyatla gerçekleştirir (K3 tetikleyici çağırır).
-    Hâlâ OPEN değilse, fiyat bayatsa veya tetik koşulu sağlanmıyorsa None döner."""
+    Hâlâ OPEN değilse, fiyat bayatsa, tetik koşulu sağlanmıyorsa veya geçici hata (ör.
+    DEPTH_EXCEEDED) oluşursa OPEN kalır ve None döner; kalıcı hatada REJECTED işaretler."""
     if session.in_transaction():
         await session.commit()
     user_id: uuid.UUID | None = None
@@ -502,6 +516,9 @@ async def fill_open_order(session: AsyncSession, order_id: uuid.UUID,
             result = _order_item(order, trade.id)
             _log_decision(req_for_log, decision, "FILLED")
         except AppError as exc:
+            if OPEN_ORDER_FILL_ERROR_POLICY.get(exc.code, "REJECT") == "RETRY":
+                _log_decision(req_for_log, decision, f"DEFERRED:{exc.code}")
+                return None
             order.status = "REJECTED"
             order.reject_reason = exc.code
             order.updated_at = datetime.now(UTC)

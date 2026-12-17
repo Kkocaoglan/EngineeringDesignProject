@@ -66,7 +66,7 @@ export const Navbar: FC = () => {
             <img
               src="/logo.png"
               alt=""
-              width={34}
+              width={54}
               height={34}
               className="navbar-brand-logo"
             />
