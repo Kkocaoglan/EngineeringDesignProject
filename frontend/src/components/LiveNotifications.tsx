@@ -113,7 +113,7 @@ export const LiveNotifications: FC = () => {
             type="button"
             className="toast-close-btn"
             onClick={() => handleClose(t.id)}
-            aria-label="Kapat"
+            aria-label={lang === "en" ? "Close" : "Kapat"}
           >
             ×
           </button>

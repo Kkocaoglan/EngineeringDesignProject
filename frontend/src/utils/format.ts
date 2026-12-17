@@ -115,6 +115,58 @@ export function calcReservedCash(
 }
 
 /**
+ * E-posta adresinin yerel kısmını üst çubukta gizlilik için maskeler (#185):
+ * ör. `ardakirat@gmail.com` -> `ard***@gmail.com`, `ab@x.com` -> `a***@x.com`.
+ */
+export function maskEmail(email: string): string {
+  const trimmed = email.trim();
+  const atIdx = trimmed.indexOf("@");
+  if (atIdx <= 0) return trimmed;
+  const local = trimmed.slice(0, atIdx);
+  const domain = trimmed.slice(atIdx);
+  const keep = local.length <= 2 ? 1 : local.length === 3 ? 2 : 3;
+  return `${local.slice(0, keep)}***${domain}`;
+}
+
+/** Üst çubukta kullanıcı adını, yoksa maskelenmiş e-postayı döner (#185). */
+export function formatUserDisplayName(user: { username?: string | null; email: string }): string {
+  const uname = user.username?.trim();
+  if (uname) return uname;
+  return maskEmail(user.email);
+}
+
+const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$/;
+
+/** Kayıt formunda isteğe bağlı kullanıcı adı doğrulaması (backend #184 ile uyumlu). */
+export function validateUsernameInput(raw: string, en = false): string | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  if (cleaned.length < 3 || cleaned.length > 32) {
+    return en
+      ? "Username must be between 3 and 32 characters."
+      : "Kullanıcı adı 3 ile 32 karakter arasında olmalıdır.";
+  }
+  if (!USERNAME_RE.test(cleaned)) {
+    return en
+      ? "Username must start with a letter or digit and only contain English letters, digits, '.', '_' or '-'."
+      : "Kullanıcı adı harf veya rakamla başlamalı; yalnızca İngilizce harf, rakam, '.', '_' ve '-' içerebilir.";
+  }
+  return null;
+}
+
+/** Kayıt formunda şifre gücü ön doğrulaması (backend #184 ile uyumlu: ≥8 karakter, en az 1 harf ve 1 rakam). */
+export function validatePasswordStrength(password: string, en = false): string | null {
+  const hasLetter = /\p{L}/u.test(password);
+  const hasDigit = /\d/.test(password);
+  if (password.length < 8 || !hasLetter || !hasDigit) {
+    return en
+      ? "Password must be at least 8 characters and include at least one letter and one number."
+      : "Şifre en az 8 karakter olmalı ve en az bir harf ile bir rakam içermelidir.";
+  }
+  return null;
+}
+
+/**
  * Ondalık ayırıcı olarak girilen virgülü noktaya çevirir ve baştaki/sondaki boşlukları kırpar (#178).
  */
 export function normalizeDecimalInput(raw: string): string {
