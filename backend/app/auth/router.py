@@ -30,6 +30,15 @@ def _normalize(email: str) -> str:
     return email.strip().lower()
 
 
+def _is_username_conflict(exc: IntegrityError) -> bool:
+    orig = exc.orig
+    cause = getattr(orig, "__cause__", None)
+    constraint = getattr(orig, "constraint_name", None) or getattr(cause, "constraint_name", None)
+    if constraint:
+        return constraint == "uq_users_username_lower"
+    return "uq_users_username_lower" in str(orig)
+
+
 @router.post("/auth/register", status_code=status.HTTP_201_CREATED, response_model=UserOut)
 async def register(body: Credentials, session: SessionDep) -> UserOut:
     # Genel kayıt hız sınırı: aşılırsa Argon2 çalıştırmadan 429 döndürür.
@@ -43,7 +52,7 @@ async def register(body: Credentials, session: SessionDep) -> UserOut:
     try:
         # Kullanıcı + hesap + başlangıç bakiyesi TEK transaction: ya hepsi ya hiçbiri.
         async with session.begin():
-            user = User(email=email, password_hash=password_hash)
+            user = User(email=email, username=body.username, password_hash=password_hash)
             session.add(user)
             await session.flush()
             account = Account(user_id=user.id, cash=settings.starting_cash)
@@ -52,8 +61,10 @@ async def register(body: Credentials, session: SessionDep) -> UserOut:
             session.add(CashEntry(account_id=account.id, amount=settings.starting_cash,
                                   kind="INITIAL"))
     except IntegrityError as exc:
+        if _is_username_conflict(exc):
+            raise AppError(409, "USERNAME_TAKEN", "Bu kullanıcı adı zaten kullanımda.") from exc
         raise AppError(409, "EMAIL_TAKEN", "Bu e-posta ile kayıtlı bir hesap var.") from exc
-    return UserOut(id=str(user.id), email=user.email)
+    return UserOut(id=str(user.id), email=user.email, username=user.username)
 
 
 @router.post("/auth/login", response_model=UserOut)
@@ -66,6 +77,7 @@ async def login(body: LoginRequest, session: SessionDep, response: Response) -> 
     ).scalar_one_or_none()
     user_id = user.id if user else None
     user_email = user.email if user else None
+    user_username = user.username if user else None
     password_hash = user.password_hash if user else None
     # Argon2 beklenirken DB bağlantısı havuza iade edilsin; rollback sonrası ORM'e erişilmez.
     await session.rollback()
@@ -83,7 +95,7 @@ async def login(body: LoginRequest, session: SessionDep, response: Response) -> 
         secure=settings.cookie_secure,
         path="/",
     )
-    return UserOut(id=str(user_id), email=user_email)
+    return UserOut(id=str(user_id), email=user_email, username=user_username)
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -104,6 +116,7 @@ async def me(user: Annotated[User, Depends(current_user)], session: SessionDep) 
     return MeOut(
         id=str(user.id),
         email=user.email,
+        username=user.username,
         cash=fmt(account.cash),
         available_cash=fmt(avail),
     )

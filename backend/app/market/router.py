@@ -20,7 +20,7 @@ from app.market.candles import (
     get_candle_store,
 )
 from app.market.clock import Clock, SystemClock, iso_utc
-from app.market.guard import QuoteGuard
+from app.market.guard import QuoteGuard, get_quote_guard
 from app.market.provider import QuoteStore, get_quote_store
 from app.market.schemas import CandleItem, MarketItem
 from app.models import Asset
@@ -37,6 +37,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 StoreDep = Annotated[QuoteStore, Depends(get_quote_store)]
 CandleStoreDep = Annotated[CandleStore, Depends(get_candle_store)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
+QuoteGuardDep = Annotated[QuoteGuard, Depends(get_quote_guard)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
@@ -45,6 +46,7 @@ async def get_markets(
     settings: SettingsDep,
     store: StoreDep,
     clock: ClockDep,
+    quote_guard: QuoteGuardDep,
     session: SessionDep,
 ) -> list[MarketItem]:
     """Tüm sembollerin son fiyat, işlem durumu, borsa kuralları ve komisyon oranını döner."""
@@ -53,6 +55,8 @@ async def get_markets(
         clock=clock,
         stale_seconds=settings.quote_stale_seconds,
         symbols=settings.symbol_list,
+        provider=quote_guard.provider,
+        source=settings.market_source,
     )
     asset_rows = (
         await session.execute(select(Asset).where(Asset.symbol.in_(settings.symbol_list)))

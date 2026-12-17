@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres:16 # Docker Hub 429 sınırını aşmak için ECR aynası
         env:
           POSTGRES_USER: app
           POSTGRES_PASSWORD: app
