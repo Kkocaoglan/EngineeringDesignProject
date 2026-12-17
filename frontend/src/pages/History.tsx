@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError as ClientApiError, api, type TransferItem } from "../api/client";
+import { CoinIcon } from "../components/CoinIcon";
 import { useLanguage } from "../context/languageContextDef";
 import { calcTradeTotal, formatMoney, formatQty } from "../utils/format";
 import { digitsOf } from "../utils/orderPreview";
@@ -202,7 +203,12 @@ export default function TradeHistory() {
                 {trades.map((t) => (
                   <tr key={t.id}>
                     <td>{formatDate(t.created_at)}</td>
-                    <td><strong>{formatPair(t.symbol)}</strong></td>
+                    <td>
+                      <div className="market-coin-cell">
+                        <CoinIcon symbol={t.symbol} size={22} />
+                        <strong>{formatPair(t.symbol)}</strong>
+                      </div>
+                    </td>
                     <td>
                       <span className={`side-badge ${t.side === "BUY" ? "side-badge-buy" : "side-badge-sell"}`}>
                         {t.side === "BUY" ? (en ? "Buy" : "Alış") : en ? "Sell" : "Satış"}

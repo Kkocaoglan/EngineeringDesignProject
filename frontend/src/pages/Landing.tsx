@@ -1,11 +1,53 @@
+import { useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/languageContextDef";
+
+type FaqItem = {
+  qTr: string;
+  aTr: string;
+  qEn: string;
+  aEn: string;
+};
+
+const FAQ_ITEMS: FaqItem[] = [
+  {
+    qTr: "Gerçek para kullanıyor muyum? Herhangi bir finansal risk var mı?",
+    aTr: "Hayır. Kayıt olduğunuzda hesabınıza otomatik olarak 10,000 USDT sanal başlangıç bakiyesi tanımlanır. Tüm alım-satım, para yatırma ve çekme işlemleri tamamen simülasyondur; gerçek para, gerçek varlık veya yatırım tavsiyesi içermez.",
+    qEn: "Do I use real money? Is there any financial risk?",
+    aEn: "No. When you register, your account automatically starts with a 10,000 USDT virtual balance. All trades, deposits, and withdrawals are strictly simulated with no real money, real assets, or investment advice.",
+  },
+  {
+    qTr: "Fiyatlar nereden geliyor ve bağlantı koparsa ne olur?",
+    aTr: "Canlı fiyatlar Binance'in herkese açık piyasa akışından saniyede bir aktarılır. Bağlantı kesilirse veya fiyat 5 saniyeden eski (bayat) hâle gelirse, yanlış fiyattan işlem yapmamanız için emir paneli otomatik olarak kilitlenir.",
+    qEn: "Where do prices come from and what happens if the feed drops?",
+    aEn: "Live prices stream every second from Binance's public market data feed. If the connection drops or a quote becomes older than 5 seconds (stale), the order panel automatically locks so you never trade on stale prices.",
+  },
+  {
+    qTr: "Hangi emir türlerini ve özellikleri kullanabilirim?",
+    aTr: "Piyasa (miktar veya USDT tutarı ile), Limit ve satış yönünde Stop-zarar emirleri verebilirsiniz. Ayrıca %25–%100 hızlı seçim butonları, hedef fiyata ulaşınca uyaran Fiyat Alarmları, Sanal Cüzdan ve canlı mum grafikleri sunulur.",
+    qEn: "Which order types and features are available?",
+    aEn: "You can place Market (by quantity or USDT amount), Limit, and sell-side Stop-loss orders. The platform also includes 25%–100% quick-fill buttons, server-side Price Alerts, a Virtual Wallet, and live candlestick charts.",
+  },
+  {
+    qTr: "Komisyon ve alış-satış farkı (spread) nasıl hesaplanır?",
+    aTr: "Gerçekçi bir simülasyon için alımlarda en iyi satış (ask), satımlarda en iyi alış (bid) fiyatı uygulanır ve her işlemden %0.1 komisyon kesilir. Tüm hesaplamalar kayan nokta hatası olmadan kesin ondalık hassasiyetle yapılır.",
+    qEn: "How are trading fees and the bid-ask spread calculated?",
+    aEn: "For a realistic simulation, buy orders fill at the best ask price, sell orders fill at the best bid price, and each trade applies a 0.1% exchange fee. All calculations use exact decimal arithmetic without floating-point rounding drift.",
+  },
+  {
+    qTr: "Başlamak için kimlik doğrulama veya borsa API anahtarı gerekiyor mu?",
+    aTr: "Hayır. Yalnızca bir e-posta adresi ve en az 8 karakterli bir parola ile saniyeler içinde başlayabilirsiniz; kimlik doğrulama (KYC), kart bilgisi veya harici borsa hesabı gerekmez.",
+    qEn: "Do I need KYC verification or an exchange API key to start?",
+    aEn: "No. You can sign up in seconds with just an email address and an 8+ character password — no KYC verification, payment card, or external exchange API key is required.",
+  },
+];
 
 export default function Landing() {
   const { user, loading } = useAuth();
   const { lang } = useLanguage();
   const en = lang === "en";
+  const [openFaq, setOpenFaq] = useState<number | null>(null);
 
   if (loading) {
     return (
@@ -215,6 +257,47 @@ export default function Landing() {
               </span>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div className="landing-faq" aria-labelledby="landing-faq-heading">
+        <h2 id="landing-faq-heading" className="landing-faq-title">
+          {en ? "Frequently Asked Questions" : "Sıkça Sorulan Sorular"}
+        </h2>
+        <div className="landing-faq-list">
+          {FAQ_ITEMS.map((item, idx) => {
+            const isOpen = openFaq === idx;
+            const triggerId = `landing-faq-trigger-${idx}`;
+            const panelId = `landing-faq-panel-${idx}`;
+            return (
+              <div key={idx} className={`landing-faq-item ${isOpen ? "is-open" : ""}`}>
+                <button
+                  id={triggerId}
+                  type="button"
+                  className="landing-faq-trigger"
+                  aria-expanded={isOpen}
+                  aria-controls={panelId}
+                  onClick={() => setOpenFaq(isOpen ? null : idx)}
+                >
+                  <span className="landing-faq-num">{idx + 1}</span>
+                  <span className="landing-faq-question">{en ? item.qEn : item.qTr}</span>
+                  <span className="landing-faq-icon" aria-hidden="true">
+                    {isOpen ? "−" : "+"}
+                  </span>
+                </button>
+                {isOpen && (
+                  <div
+                    id={panelId}
+                    role="region"
+                    aria-labelledby={triggerId}
+                    className="landing-faq-answer"
+                  >
+                    {en ? item.aEn : item.aTr}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     </section>

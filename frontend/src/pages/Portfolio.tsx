@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
 import { createChart, ColorType } from "lightweight-charts";
+import { CoinIcon } from "../components/CoinIcon";
 import { useLanguage } from "../context/languageContextDef";
 import { usePortfolioStream } from "../hooks/useLiveStream";
 import {
@@ -418,19 +419,24 @@ export default function Portfolio() {
                 {openPositions.map((p) => (
                   <tr key={p.symbol}>
                     <td>
-                      <strong>{formatPair(p.symbol)}</strong>
-                      {isDustPosition(p.quantity, stepSizes[p.symbol]) && (
-                        <span
-                          title={
-                            en
-                              ? "Below minimum exchange step size, cannot be sold."
-                              : "Bu miktar borsanın minimum adımının altında, satılamaz."
-                          }
-                          className="portfolio-dust-badge"
-                        >
-                          {en ? "dust" : "kırıntı"}
-                        </span>
-                      )}
+                      <div className="market-coin-cell">
+                        <CoinIcon symbol={p.symbol} size={22} />
+                        <div>
+                          <strong>{formatPair(p.symbol)}</strong>
+                          {isDustPosition(p.quantity, stepSizes[p.symbol]) && (
+                            <span
+                              title={
+                                en
+                                  ? "Below minimum exchange step size, cannot be sold."
+                                  : "Bu miktar borsanın minimum adımının altında, satılamaz."
+                              }
+                              className="portfolio-dust-badge"
+                            >
+                              {en ? "dust" : "kırıntı"}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </td>
                     <td className="num-col">{qty(p.quantity)}</td>
                     <td className="num-col">{money(p.avg_cost, digitsOf(p.symbol))}</td>
