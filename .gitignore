@@ -28,3 +28,14 @@ backups/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Terraform ve SSH özel anahtarları
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+deploy/terraform/keys/
+*.pem

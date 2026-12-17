@@ -2,6 +2,8 @@
 
 Bu rehber, uygulamayi tek bir AWS EC2 sunucusunda otomatik HTTPS (Caddy 2) ile sifirdan ayaga kaldirmak icin adim adim hazirlandi.
 
+> **Hizli Terraform secenegi:** AWS Konsolu'ndan elle sunucu acmak yerine EC2, Elastic IP, Security Group ve SSH anahtarini tek komutla kurmak istersen [Terraform rehberine](terraform/README.md) bakabilirsin (`eu-north-1` Stockholm dahil desteklenir).
+
 Mimari ozet:
 
 - **Caddy 2 (`frontend`)**: Disariya yalnizca `80` ve `443` portlarini acar, otomatik HTTPS sertifikasi alir, derlenmis React arayuzunu sunar, `/api/*` isteklerini basindaki `/api` kismini silerek `backend:8000` servisine iletir ve `/api/stream` (SSE) canli fiyat akisini tamponlamadan aktarir.
@@ -174,7 +176,7 @@ Canli moda donmek icin `.env` icinde tekrar `MARKET_SOURCE=live` yapip ayni `up 
 
     curl -s https://3-120-45-6.sslip.io/api/health
 
-- Hazirlik kontrolu `"db":"ok"`, `"market":"HEALTHY"` ve `"symbols_open":5` donuyor:
+- Hazirlik kontrolu `"db":"ok"`, `"market":"HEALTHY"` ve `"symbols_open":12` donuyor:
 
     curl -s https://3-120-45-6.sslip.io/api/ready
 
