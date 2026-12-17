@@ -7,8 +7,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.alerts.schemas import AlertIn, AlertOut
-from app.alerts.service import cancel_alert, create_alert, list_alerts
+from app.alerts.schemas import AlertIn, AlertOut, ClearedAlertsOut
+from app.alerts.service import (
+    cancel_alert,
+    clear_triggered_alerts,
+    create_alert,
+    list_alerts,
+)
 from app.auth.deps import current_user
 from app.db import get_session
 from app.models import User
@@ -34,6 +39,14 @@ async def post_alert(body: AlertIn, user: UserDep, session: SessionDep) -> Alert
 async def get_alerts(user: UserDep, session: SessionDep) -> list[AlertOut]:
     """Kullanıcının önce aktif alarmlarını, ardından son 20 tetiklenen alarmını döner."""
     return await list_alerts(session=session, user_id=user.id)
+
+
+@router.delete("/alerts/triggered", response_model=ClearedAlertsOut)
+async def delete_triggered_alerts(
+    user: UserDep, session: SessionDep
+) -> ClearedAlertsOut:
+    """Kullanıcının tetiklenmiş (TRIGGERED) alarmlarını temizler (aktif alarmlara dokunmaz)."""
+    return await clear_triggered_alerts(session=session, user_id=user.id)
 
 
 @router.delete("/alerts/{alert_id}", response_model=AlertOut)
