@@ -16,10 +16,10 @@ export default function App() {
     <BrowserRouter>
       <LanguageProvider>
         <AuthProvider>
-          <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "#0b1120", color: "#f8fafc" }}>
+          <div className="app-shell">
             <Navbar />
             <LiveNotifications />
-            <main style={{ flex: 1 }}>
+            <main className="app-main">
               <Routes>
                 {/* Karşılama sayfası (giriş yapılmışsa /market'e yönlendirir) */}
                 <Route path="/" element={<Landing />} />

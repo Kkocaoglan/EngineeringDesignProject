@@ -119,7 +119,7 @@ export const WalletModal: FC<WalletModalProps> = ({ onClose }) => {
             <strong>{formatMoney(availableCash)} USDT</strong>
           </p>
           {reserved && (
-            <p style={{ color: "#fbbf24", fontSize: 12.5 }}>
+            <p className="wallet-reserved-line">
               <span>
                 {en
                   ? `${formatMoney(reserved.toFixed(2))} USDT reserved in open orders`

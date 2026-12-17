@@ -13,10 +13,10 @@ import uuid
 from decimal import Decimal
 from typing import cast
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.alerts.schemas import AlertDirection, AlertOut, AlertStatus
+from app.alerts.schemas import AlertDirection, AlertOut, AlertStatus, ClearedAlertsOut
 from app.config import get_settings
 from app.errors import AppError
 from app.market.clock import iso_utc
@@ -149,3 +149,25 @@ async def cancel_alert(
         alert.status = "CANCELLED"
         await session.flush()
         return to_alert_out(alert)
+
+
+async def clear_triggered_alerts(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+) -> ClearedAlertsOut:
+    """Kullanıcının yalnızca kendi TRIGGERED alarmlarını CANCELLED yaparak listeden temizler."""
+    if session.in_transaction():
+        await session.commit()
+
+    async with session.begin():
+        account = (
+            await session.execute(
+                select(Account).where(Account.user_id == user_id).with_for_update()
+            )
+        ).scalar_one()
+        result = await session.execute(
+            update(PriceAlert)
+            .where(PriceAlert.account_id == account.id, PriceAlert.status == "TRIGGERED")
+            .values(status="CANCELLED")
+        )
+        return ClearedAlertsOut(cleared=int(result.rowcount or 0))

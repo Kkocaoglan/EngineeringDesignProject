@@ -7,7 +7,9 @@ import {
   formatPrice,
   formatQty,
   isDustPosition,
+  normalizeDecimalInput,
   signClass,
+  validatePositiveDecimalInput,
   validatePriceInput,
   validateTransferAmount,
 } from "./format";
@@ -129,5 +131,23 @@ describe("calcReservedCash ve validateTransferAmount (#127)", () => {
     const ok = validatePriceInput("0.5125");
     expect(ok.valid).toBe(true);
     if (ok.valid) expect(ok.normalized).toBe("0.51250000");
+  });
+
+  it("virgüllü ondalık girdileri noktaya çevirir ve geçersiz girişleri yakalar (#178)", () => {
+    expect(normalizeDecimalInput(" 0,01 ")).toBe("0.01");
+    expect(normalizeDecimalInput("95000,50")).toBe("95000.50");
+
+    const commaPrice = validatePriceInput("95000,5");
+    expect(commaPrice.valid).toBe(true);
+    if (commaPrice.valid) expect(commaPrice.normalized).toBe("95000.50000000");
+    expect(validatePriceInput("95,000,5").valid).toBe(false);
+
+    expect(validatePositiveDecimalInput("", "QUANTITY")).toBeNull();
+    expect(validatePositiveDecimalInput("0,01", "QUANTITY")).toBeNull();
+    expect(validatePositiveDecimalInput("100,50", "QUOTE_AMOUNT")).toBeNull();
+    expect(validatePositiveDecimalInput("abc", "QUANTITY")).toContain("pozitif sayı");
+    expect(validatePositiveDecimalInput("0,0,1", "QUANTITY")).toContain("pozitif sayı");
+    expect(validatePositiveDecimalInput("0", "QUANTITY")).toContain("sıfırdan büyük");
+    expect(validatePositiveDecimalInput("0", "QUOTE_AMOUNT", true)).toContain("greater than zero");
   });
 });

@@ -114,6 +114,54 @@ export function calcReservedCash(
   }
 }
 
+/**
+ * Ondalık ayırıcı olarak girilen virgülü noktaya çevirir ve baştaki/sondaki boşlukları kırpar (#178).
+ */
+export function normalizeDecimalInput(raw: string): string {
+  return raw.trim().replace(/,/g, ".");
+}
+
+/**
+ * Emir miktarı veya tutarı (USDT) için canlı girdi doğrulaması (#178).
+ * Boş girişte null döner; geçersiz değerde butonun neden kilitli olduğunu açıklayan kısa mesaj döner.
+ */
+export function validatePositiveDecimalInput(
+  raw: string,
+  kind: "QUANTITY" | "QUOTE_AMOUNT",
+  en = false
+): string | null {
+  if (!raw.trim()) return null;
+  const normalized = normalizeDecimalInput(raw);
+  if (!/^\d+(\.\d+)?$/.test(normalized)) {
+    return en
+      ? "Enter a valid positive number (e.g. 0.01)."
+      : "Geçerli bir pozitif sayı girin (ör. 0.01).";
+  }
+  const [intPart, fracPart = ""] = normalized.split(".");
+  if (kind === "QUOTE_AMOUNT" && (intPart.replace(/^0+/, "").length > 12 || fracPart.length > 8)) {
+    return en
+      ? "Amount can have at most 12 integer and 8 decimal digits."
+      : "Tutar en fazla 12 tam ve 8 ondalık basamak olabilir.";
+  }
+  try {
+    const val = new Decimal(normalized);
+    if (!val.isFinite() || val.lte(0)) {
+      return kind === "QUOTE_AMOUNT"
+        ? en
+          ? "Amount must be greater than zero."
+          : "Tutar sıfırdan büyük olmalıdır."
+        : en
+          ? "Quantity must be greater than zero."
+          : "Miktar sıfırdan büyük olmalıdır.";
+    }
+  } catch {
+    return en
+      ? "Enter a valid positive number (e.g. 0.01)."
+      : "Geçerli bir pozitif sayı girin (ör. 0.01).";
+  }
+  return null;
+}
+
 export type PriceValidation =
   | { valid: true; normalized: string; value: Decimal }
   | { valid: false; error: string };
@@ -121,9 +169,10 @@ export type PriceValidation =
 /**
  * Fiyat girdisini (alarm / limit / stop) `decimal.js` ve sözleşme (#99, #122) sınırlarıyla doğrular:
  * Sadece düz pozitif ondalık (NaN, Infinity, 1e5 yasak), en fazla 12 tam + 8 ondalık hane, > 0.
+ * Virgül ondalık ayırıcı olarak kabul edilir (#178).
  */
 export function validatePriceInput(raw: string): PriceValidation {
-  const trimmed = raw.trim();
+  const trimmed = normalizeDecimalInput(raw);
   if (!trimmed) {
     return { valid: false, error: "Fiyat girin." };
   }
@@ -159,7 +208,7 @@ export function validateTransferAmount(
   kind: "DEPOSIT" | "WITHDRAW",
   availableCash?: string | null
 ): TransferValidation {
-  const trimmed = raw.trim();
+  const trimmed = normalizeDecimalInput(raw);
   if (!trimmed) {
     return { valid: false, error: "Tutar girin." };
   }

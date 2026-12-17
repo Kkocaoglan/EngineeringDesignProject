@@ -33,3 +33,7 @@ class AlertOut(BaseModel):
     created_at: str
     triggered_at: str | None
     triggered_price: str | None
+
+
+class ClearedAlertsOut(BaseModel):
+    cleared: int

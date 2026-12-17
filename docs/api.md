@@ -21,14 +21,16 @@ GET /health → 200 {"status":"ok"}
 GET /ready  → 200 {"db":"ok","market":"HEALTHY","symbols_open":12} | 503
 
 ## Kimlik (K1)
-POST /auth/register {email, password}  → 201 {id, email}
-                                        → 409 EMAIL_TAKEN · 422 doğrulama hatası (şifre en az 8 karakter)
-                                        → 429 TOO_MANY_REQUESTS (genel — tüm istemciler için toplam dakikada en fazla 20 kayıt, ayarlanabilir)
-POST /auth/login    {email, password}  → 200 {id, email} + httpOnly çerez "session"
-                                        → 401 INVALID_CREDENTIALS
-                                        → 429 TOO_MANY_REQUESTS (e-posta başına dakikada 5 deneme)
-POST /auth/logout                      → 204 (çerez silinir)
-GET  /me                               → 200 {id, email, cash, available_cash} · 401 NOT_AUTHENTICATED
+POST /auth/register {email, password, username?} → 201 {id, email, username}
+                                                  username opsiyonel (verilmezse null): 3–32 karakter, İngilizce harf/rakamla başlar, A-Za-z0-9_.- içerir, büyük/küçük harf duyarsız benzersiz
+                                                → 409 EMAIL_TAKEN | USERNAME_TAKEN
+                                                → 422 doğrulama hatası (şifre en az 8 karakter, en az 1 harf ve 1 rakam; geçersiz kullanıcı adı)
+                                                → 429 TOO_MANY_REQUESTS (genel — tüm istemciler için toplam dakikada en fazla 20 kayıt, ayarlanabilir)
+POST /auth/login    {email, password}           → 200 {id, email, username} + httpOnly çerez "session"
+                                                → 401 INVALID_CREDENTIALS
+                                                → 429 TOO_MANY_REQUESTS (e-posta başına dakikada 5 deneme)
+POST /auth/logout                               → 204 (çerez silinir)
+GET  /me                                        → 200 {id, email, username, cash, available_cash} · 401 NOT_AUTHENTICATED
        available_cash = cash − açık LIMIT BUY emirlerinin ayırdığı tutar (quantity × limit_price × (1 + fee_rate))
 
 ## Cüzdan: sanal para yatırma / çekme (K1) — simülasyon, gerçek ödeme yok
@@ -125,7 +127,8 @@ alarm = {"id","symbol","direction","price","status":"ACTIVE|TRIGGERED|CANCELLED"
          "triggered_at","triggered_price"}
 → 422 TOO_MANY_ALERTS (hesap başına en fazla 20 aktif) · 422 FILTER_VIOLATION (bilinmeyen sembol)
 GET /alerts → 200 [alarm]   (önce aktifler, sonra son 20 tetiklenen)
-DELETE /alerts/{id} → 200 {alarm, status:"CANCELLED"} · 404 ALERT_NOT_FOUND · 409 ALERT_NOT_ACTIVE (yalnızca ACTIVE alarm iptal edilir; tetiklenen alarmın geçmişi korunur)
+DELETE /alerts/triggered → 200 {"cleared": N} (kullanıcının kendi TRIGGERED alarmlarını CANCELLED yaparak listeden temizler; ACTIVE alarmlara ve başka kullanıcılara dokunmaz, idempotent)
+DELETE /alerts/{id} → 200 {alarm, status:"CANCELLED"} · 404 ALERT_NOT_FOUND · 409 ALERT_NOT_ACTIVE (yalnızca ACTIVE alarm iptal edilir; tekil tetiklenen alarmda 409)
 Tetiklenme: ABOVE için bid >= price, BELOW için bid <= price; yalnızca taze fiyatla ve bir kez.
 
 ## Portföy (K3)
@@ -166,3 +169,5 @@ event: order_updated     data: {emir}    (FILLED, REJECTED, CANCELLED olunca; ya
 | 15 Ara | #136 | `DELETE /alerts/{id}`: aktif olmayan alarm için 409 ALERT_NOT_ACTIVE |
 | 16 Ara | #71 | `GET /markets`: `step_size`, `min_qty`, `min_notional` (assets tablosundan, yoksa `null`) ve `fee_rate` alanları eklendi |
 | 16 Ara | #70 | `GET /portfolio` ve SSE `portfolio_updated`: bayat fiyatla değerleme durumu için `stale: bool` eklendi |
+| 17 Ara | #184 | Kayıtta isteğe bağlı `username` (`UserOut`/`MeOut` yanıtlarında `username`, `409 USERNAME_TAKEN`) ve şifre gücü doğrulaması (en az 1 harf + 1 rakam) eklendi |
+| 17 Ara | #187 | `DELETE /alerts/triggered`: kullanıcının tetiklenen fiyat alarmlarını temizleme ucu eklendi |

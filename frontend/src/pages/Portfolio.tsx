@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Decimal from "decimal.js";
 import { createChart, ColorType } from "lightweight-charts";
 import { useLanguage } from "../context/languageContextDef";
@@ -9,7 +9,7 @@ import {
   isDustPosition,
   signClass,
 } from "../utils/format";
-import { digitsOf } from "../utils/orderPreview";
+import { candlePriceFormat, digitsOf } from "../utils/orderPreview";
 import { formatPair, getBaseAsset } from "../utils/symbols";
 
 /* ---------- Ayarlar ---------- */
@@ -18,19 +18,19 @@ const API_BASE = "/api";
 type MarketSymbol = { symbol: string; step_size?: string | null };
 
 const COLORS = [
-  "#2563eb",
-  "#16a34a",
-  "#f59e0b",
-  "#dc2626",
-  "#7c3aed",
-  "#0891b2",
-  "#db2777",
-  "#65a30d",
-  "#ea580c",
-  "#0d9488",
-  "#4f46e5",
-  "#ca8a04",
-  "#475569",
+  "#F08726",
+  "#D93B16",
+  "#6D0B09",
+  "#FF9F43",
+  "#EFEFEF",
+  "#B84417",
+  "#8C1911",
+  "#E06E2B",
+  "#C78A5B",
+  "#7A3B27",
+  "#541410",
+  "#8E8784",
+  "#474240",
 ];
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -111,29 +111,6 @@ function toDate(iso: string) {
 function toSeconds(iso: string) {
   return Math.floor(toDate(iso).getTime() / 1000);
 }
-
-/* ---------- Stil ---------- */
-const cardStyle: CSSProperties = {
-  padding: "18px 20px",
-  border: "1px solid #24324a",
-  borderRadius: 12,
-  background: "#131c2e",
-  color: "#f1f5f9",
-  boxShadow: "0 8px 24px -10px rgba(0, 0, 0, 0.4)",
-  minWidth: 0,
-};
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
-  gap: 12,
-  marginBottom: 16,
-};
-const chartGridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))",
-  gap: 12,
-  marginBottom: 16,
-};
 
 /* ---------- Sayfa ---------- */
 export default function Portfolio() {
@@ -230,10 +207,14 @@ export default function Portfolio() {
     const chart = createChart(el, {
       width: el.clientWidth,
       height: 260,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#94a3b8" },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#989390" },
       grid: {
-        vertLines: { color: "rgba(148,163,184,0.2)" },
-        horzLines: { color: "rgba(148,163,184,0.2)" },
+        vertLines: { color: "rgba(255, 255, 255, 0.055)" },
+        horzLines: { color: "rgba(255, 255, 255, 0.055)" },
+      },
+      crosshair: {
+        vertLine: { color: "rgba(240, 135, 38, 0.45)" },
+        horzLine: { color: "rgba(240, 135, 38, 0.45)" },
       },
       timeScale: {
         timeVisible: true,
@@ -245,8 +226,10 @@ export default function Portfolio() {
       },
     });
 
-    const lineSeries = chart.addLineSeries({
-      color: "#2563eb",
+    const lineSeries = chart.addAreaSeries({
+      lineColor: "#F08726",
+      topColor: "rgba(240, 135, 38, 0.36)",
+      bottomColor: "rgba(109, 11, 9, 0.02)",
       lineWidth: 2,
     });
 
@@ -278,10 +261,14 @@ export default function Portfolio() {
     const chart = createChart(el, {
       width: el.clientWidth,
       height: 320,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#94a3b8" },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#989390" },
       grid: {
-        vertLines: { color: "rgba(148,163,184,0.2)" },
-        horzLines: { color: "rgba(148,163,184,0.2)" },
+        vertLines: { color: "rgba(255, 255, 255, 0.055)" },
+        horzLines: { color: "rgba(255, 255, 255, 0.055)" },
+      },
+      crosshair: {
+        vertLine: { color: "rgba(240, 135, 38, 0.45)" },
+        horzLine: { color: "rgba(240, 135, 38, 0.45)" },
       },
       timeScale: {
         timeVisible: true,
@@ -293,11 +280,12 @@ export default function Portfolio() {
       },
     });
     const series = chart.addCandlestickSeries({
-      upColor: "#16a34a",
-      downColor: "#dc2626",
-      wickUpColor: "#16a34a",
-      wickDownColor: "#dc2626",
+      upColor: "#22C55E",
+      downColor: "#D93B16",
+      wickUpColor: "#22C55E",
+      wickDownColor: "#D93B16",
       borderVisible: false,
+      priceFormat: candlePriceFormat(symbol),
     });
 
     let alive = true;
@@ -373,13 +361,13 @@ export default function Portfolio() {
 
   const summary = pf
     ? [
-        { label: en ? "Cash (USDT)" : "Nakit (USDT)", value: pf.cash, signed: false },
-        { label: en ? "Total Equity (USDT)" : "Toplam değer (USDT)", value: pf.equity, signed: false },
+        { label: en ? "Cash (USDT)" : "Nakit (USDT)", value: pf.cash, signed: false, featured: false },
+        { label: en ? "Total Equity (USDT)" : "Toplam değer (USDT)", value: pf.equity, signed: false, featured: true },
         ...(pf.net_deposits !== undefined
-          ? [{ label: en ? "Net Deposits (USDT)" : "Yatırılan (USDT)", value: pf.net_deposits, signed: false }]
+          ? [{ label: en ? "Net Deposits (USDT)" : "Yatırılan (USDT)", value: pf.net_deposits, signed: false, featured: false }]
           : []),
-        { label: en ? "Realized PnL (USDT)" : "Gerçekleşmiş K/Z (USDT)", value: pf.realized_pnl, signed: true },
-        { label: en ? "Unrealized PnL (USDT)" : "Gerçekleşmemiş K/Z (USDT)", value: pf.unrealized_pnl, signed: true },
+        { label: en ? "Realized PnL (USDT)" : "Gerçekleşmiş K/Z (USDT)", value: pf.realized_pnl, signed: true, featured: false },
+        { label: en ? "Unrealized PnL (USDT)" : "Gerçekleşmemiş K/Z (USDT)", value: pf.unrealized_pnl, signed: true, featured: false },
       ]
     : [];
 
@@ -402,14 +390,11 @@ export default function Portfolio() {
       {pf && (
         <>
           {/* Özet kartları */}
-          <div style={gridStyle}>
+          <div className="portfolio-kpi-grid">
             {summary.map((c) => (
-              <div key={c.label} style={cardStyle}>
-                <div style={{ fontSize: 13, color: "#94a3b8" }}>{c.label}</div>
-                <div
-                  className={c.signed ? signClass(c.value) : ""}
-                  style={{ fontSize: 22, fontWeight: 600, marginTop: 4 }}
-                >
+              <div key={c.label} className={`portfolio-kpi-card${c.featured ? " is-featured" : ""}`}>
+                <div className="portfolio-kpi-label">{c.label}</div>
+                <div className={`portfolio-kpi-value ${c.signed ? signClass(c.value) : ""}`}>
                   {money(c.value)}
                 </div>
               </div>
@@ -417,7 +402,7 @@ export default function Portfolio() {
           </div>
 
           {/* Pozisyonlar */}
-          <h2>{en ? "Positions" : "Pozisyonlar"}</h2>
+          <h2 className="portfolio-section-title">{en ? "Positions" : "Pozisyonlar"}</h2>
           <div className="market-table-wrapper">
             <table className="market-table">
               <thead>
@@ -441,7 +426,7 @@ export default function Portfolio() {
                               ? "Below minimum exchange step size, cannot be sold."
                               : "Bu miktar borsanın minimum adımının altında, satılamaz."
                           }
-                          style={{ marginLeft: 8, color: "#fbbf24", fontSize: 12 }}
+                          className="portfolio-dust-badge"
                         >
                           {en ? "dust" : "kırıntı"}
                         </span>
@@ -464,7 +449,7 @@ export default function Portfolio() {
 
           {/* Satılamayan kırıntılar */}
           {dustPositions.length > 0 && (
-            <div style={{ ...cardStyle, marginTop: 12, borderColor: "#f59e0b" }}>
+            <div className="portfolio-dust-card">
               <strong>{en ? "Unsellable Dust" : "Satılamayan kırıntı"}</strong>
               <p style={{ margin: "6px 0" }}>
                 {en
@@ -484,14 +469,22 @@ export default function Portfolio() {
       )}
 
       {/* Pasta ve değer grafiği */}
-      <div style={{ ...chartGridStyle, marginTop: 16 }}>
-        <div style={{ ...cardStyle, minWidth: 0 }}>
-          <h3 style={{ marginTop: 0 }}>{en ? "Asset Allocation" : "Varlık dağılımı"}</h3>
+      <div className="portfolio-chart-grid">
+        <div className="portfolio-card">
+          <h3>{en ? "Asset Allocation" : "Varlık dağılımı"}</h3>
           {pieSlices.length === 0 ? (
             <p>{en ? "No assets to display." : "Gösterilecek varlık yok."}</p>
           ) : (
-            <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap", minHeight: 260 }}>
+            <div className="portfolio-alloc-wrap">
               <svg width="180" height="180" viewBox="0 0 180 180" style={{ flexShrink: 0 }}>
+                <circle
+                  cx="90"
+                  cy="90"
+                  r="65"
+                  fill="transparent"
+                  stroke="#1b1919"
+                  strokeWidth="28"
+                />
                 <g transform="rotate(-90 90 90)">
                   {pieSlices.map((s) => (
                     <circle
@@ -510,21 +503,16 @@ export default function Portfolio() {
                   ))}
                 </g>
               </svg>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13, minWidth: 0, maxWidth: "100%" }}>
+              <div className="portfolio-alloc-legend">
                 {pieSlices.map((s) => (
-                  <div key={s.name} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <div key={s.name} className="portfolio-alloc-row">
                     <span
-                      style={{
-                        width: 12,
-                        height: 12,
-                        borderRadius: 3,
-                        background: s.color,
-                        display: "inline-block",
-                      }}
+                      className="portfolio-alloc-swatch"
+                      style={{ background: s.color }}
                     />
                     <span>{s.name}:</span>
                     <strong>{money(String(s.value))} USDT</strong>
-                    <span style={{ color: "#94a3b8" }}>(%{s.percent.toFixed(1)})</span>
+                    <span className="text-muted-sm">(%{s.percent.toFixed(1)})</span>
                   </div>
                 ))}
               </div>
@@ -532,8 +520,8 @@ export default function Portfolio() {
           )}
         </div>
 
-        <div style={{ ...cardStyle, minWidth: 0 }}>
-          <h3 style={{ marginTop: 0 }}>
+        <div className="portfolio-card">
+          <h3>
             {en ? "Portfolio Equity (last 1 day, TRT)" : "Portföy değeri (son 1 gün, Türkiye saati)"}
           </h3>
           {histError && <p className="order-error">{histError}</p>}
@@ -546,8 +534,8 @@ export default function Portfolio() {
       </div>
 
       {/* Mum grafiği */}
-      <div style={cardStyle}>
-        <h3 style={{ marginTop: 0, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+      <div className="portfolio-card">
+        <h3 style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span>{en ? "Candlestick Chart" : "Mum grafiği"}</span>{" "}
           <select
             className="select-input"
@@ -563,14 +551,18 @@ export default function Portfolio() {
           </select>
         </h3>
         {candleError && <p className="order-error">{candleError}</p>}
-        <div ref={chartRef} style={{ width: "100%", height: 320 }} />
-        <p style={{ margin: "10px 0 0", fontSize: 11, color: "#94a3b8", textAlign: "right" }}>
+        <div
+          ref={chartRef}
+          data-testid="candlestick-chart"
+          data-price-precision={symbol ? candlePriceFormat(symbol).precision : 2}
+          style={{ width: "100%", height: 320 }}
+        />
+        <p className="portfolio-chart-credit">
           {en ? "Charting by:" : "Grafik altyapısı:"}{" "}
           <a
             href="https://www.tradingview.com/lightweight-charts/"
             target="_blank"
             rel="noreferrer"
-            style={{ color: "#38bdf8", textDecoration: "none" }}
           >
             TradingView Lightweight Charts™
           </a>

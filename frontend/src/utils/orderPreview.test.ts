@@ -5,6 +5,7 @@ import {
   calcPercentInputValue,
   calcPreview,
   calcQuoteAmountPreview,
+  candlePriceFormat,
   digitsOf,
   floorToStep,
   formatOrderSuccess,
@@ -381,5 +382,34 @@ describe("tutar (USDT) ile alım ve %25/50/75/100 butonları (#161)", () => {
         availablePosition: "0.40000000",
       })
     ).toBe("0.40000");
+  });
+});
+
+describe("virgüllü giriş ve düşük fiyatlı coin grafik ekseni (#178)", () => {
+  it("0,01 ve 0.01 aynı emir önizlemesini üretir; tutar modunda 100,50 de 100.50 ile eşittir", () => {
+    const dotPreview = calcPreview("BUY", "100010.00", "0.01", BTC_RULES, "10000.00");
+    const commaPreview = calcPreview("BUY", "100010.00", "0,01", BTC_RULES, "10000.00");
+    expect(dotPreview).not.toBeNull();
+    expect(commaPreview).not.toBeNull();
+    expect(commaPreview!.qty.toFixed(5)).toBe(dotPreview!.qty.toFixed(5));
+    expect(commaPreview!.fee.toFixed(8)).toBe(dotPreview!.fee.toFixed(8));
+    expect(commaPreview!.total.toFixed(8)).toBe(dotPreview!.total.toFixed(8));
+    expect(commaPreview!.remaining!.toFixed(8)).toBe(dotPreview!.remaining!.toFixed(8));
+    expect(calcPreview("BUY", "100010.00", "0,0,1", BTC_RULES, "10000.00")).toBeNull();
+
+    const dotQuote = calcQuoteAmountPreview("100010.00", "100.50", BTC_RULES, "10000.00");
+    const commaQuote = calcQuoteAmountPreview("100010.00", "100,50", BTC_RULES, "10000.00");
+    expect(dotQuote).not.toBeNull();
+    expect(commaQuote).not.toBeNull();
+    expect(commaQuote!.qty.toFixed(5)).toBe(dotQuote!.qty.toFixed(5));
+    expect(commaQuote!.total.toFixed(8)).toBe(dotQuote!.total.toFixed(8));
+  });
+
+  it("candlePriceFormat düşük fiyatlı coinlerde en az 5 basamak, bilinmeyende 2 basamak döner", () => {
+    expect(candlePriceFormat("DOGEUSDT")).toEqual({ type: "price", precision: 5, minMove: 0.00001 });
+    expect(candlePriceFormat("XRPUSDT")).toEqual({ type: "price", precision: 4, minMove: 0.0001 });
+    expect(candlePriceFormat("LINKUSDT")).toEqual({ type: "price", precision: 3, minMove: 0.001 });
+    expect(candlePriceFormat("BTCUSDT")).toEqual({ type: "price", precision: 2, minMove: 0.01 });
+    expect(candlePriceFormat("UNKNOWNUSDT")).toEqual({ type: "price", precision: 2, minMove: 0.01 });
   });
 });
