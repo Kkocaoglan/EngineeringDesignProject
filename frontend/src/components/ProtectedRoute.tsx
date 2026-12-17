@@ -7,7 +7,7 @@ export const ProtectedRoute: FC = () => {
 
   if (loading) {
     return (
-      <div style={{ textAlign: "center", padding: "40px", fontSize: "16px" }}>
+      <div className="loading-screen">
         Oturum durumu kontrol ediliyor...
       </div>
     );
