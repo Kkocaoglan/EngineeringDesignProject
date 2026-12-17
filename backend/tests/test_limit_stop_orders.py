@@ -4,6 +4,7 @@ Gerçek PostgreSQL ve FakeQuoteSource kullanır (asla canlı Binance yok).
 """
 
 import asyncio
+import logging
 import uuid
 from decimal import Decimal as D
 
@@ -17,7 +18,13 @@ from app.errors import AppError
 from app.main import app
 from app.models import Account
 from app.orders.quotes import get_quote_source
-from app.orders.service import OrderRequest, cancel_order, execute_order, fill_open_order
+from app.orders.service import (
+    OPEN_ORDER_FILL_ERROR_POLICY,
+    OrderRequest,
+    cancel_order,
+    execute_order,
+    fill_open_order,
+)
 from app.ratelimit import order_limiter
 from app.reconcile import reconcile
 from app.stream.broadcaster import subscribe_portfolio, subscribe_user_events
@@ -532,3 +539,91 @@ async def test_market_sell_succeeds_after_open_limit_sell_cancelled(client, asse
 
     r_sell = await post_order(client, side="SELL", quantity="0.01")
     assert r_sell.status_code == 201
+
+
+# --- Geçici vs kalıcı açık emir hataları (#174) ----------------------------------------------
+
+def test_open_order_fill_error_policy_table():
+    """Geçici piyasa hataları RETRY, kalıcı hesap/kural hataları REJECT olarak tanımlı olmalı."""
+    assert OPEN_ORDER_FILL_ERROR_POLICY["DEPTH_EXCEEDED"] == "RETRY"
+    assert OPEN_ORDER_FILL_ERROR_POLICY["QUOTE_STALE"] == "RETRY"
+    assert OPEN_ORDER_FILL_ERROR_POLICY["PRICE_MOVED"] == "RETRY"
+    assert OPEN_ORDER_FILL_ERROR_POLICY["INSUFFICIENT_FUNDS"] == "REJECT"
+    assert OPEN_ORDER_FILL_ERROR_POLICY["INSUFFICIENT_POSITION"] == "REJECT"
+    assert OPEN_ORDER_FILL_ERROR_POLICY["FILTER_VIOLATION"] == "REJECT"
+
+
+async def test_fill_open_order_depth_exceeded_keeps_open_then_fills_when_depth_recovers(
+    user_id, quotes, caplog
+):
+    """DEPTH_EXCEEDED geçici hatadır: emir OPEN kalır, derinlik düzelince FILLED olur."""
+    caplog.set_level(logging.INFO, logger="app.orders.decision")
+    created = await run_order(
+        user_id,
+        OrderRequest(uuid.uuid4(), "BTCUSDT", "BUY", D("0.05"),
+                     order_type="LIMIT", limit_price=D("90000")),
+        quotes,
+    )
+    order_id = uuid.UUID(created["order_id"])
+
+    # Tetik koşulu tutuyor (ask <= 90000) ama derinlik 0.02 < 0.05
+    quotes.set("BTCUSDT", bid="89900", ask="89950", qty="0.02")
+    with subscribe_portfolio(user_id) as ev:
+        deferred = await run_fill(order_id, quotes)
+        assert deferred is None
+        assert ev is not None and not ev.is_set()
+
+    async with engine.connect() as conn:
+        row = (await conn.execute(
+            text("SELECT status, reject_reason FROM orders WHERE id = :id"),
+            {"id": order_id},
+        )).one()
+        assert row == ("OPEN", None)
+    assert await count_rows() == {"orders": 1, "trades": 0, "cash_entries": 1, "positions": 0}
+    assert await cash_of(user_id) == "10000.00000000"
+    assert await avail_of(user_id) == D("5495.50000000")
+    assert any(
+        "result=DEFERRED:DEPTH_EXCEEDED" in rec.getMessage()
+        for rec in caplog.records
+        if rec.name == "app.orders.decision"
+    )
+
+    # Sonraki tikte derinlik yeterli olunca aynı emir FILLED olur
+    quotes.set("BTCUSDT", bid="89900", ask="89950", qty="0.10")
+    with subscribe_portfolio(user_id) as ev:
+        filled = await run_fill(order_id, quotes)
+        assert ev is not None and ev.is_set()
+
+    assert filled is not None
+    assert filled["status"] == "FILLED"
+    assert filled["trade_id"] is not None
+    assert filled["reject_reason"] is None
+
+    async with engine.connect() as conn:
+        assert await reconcile(conn) == []
+
+
+async def test_fill_open_order_insufficient_funds_marks_rejected(user_id, quotes):
+    """Gerçekleşme anında bakiye yetmezse kalıcı REJECTED + INSUFFICIENT_FUNDS."""
+    created = await run_order(
+        user_id,
+        OrderRequest(uuid.uuid4(), "BTCUSDT", "BUY", D("0.05"),
+                     order_type="LIMIT", limit_price=D("90000")),
+        quotes,
+    )
+    order_id = uuid.UUID(created["order_id"])
+
+    # Gerçekleşme anında bakiyenin yetersiz kaldığı durumu simüle et
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE accounts SET cash = 100 WHERE user_id = :uid"),
+            {"uid": user_id},
+        )
+    trades_before = (await count_rows())["trades"]
+
+    quotes.set("BTCUSDT", bid="89900", ask="89950", qty="10")
+    rejected = await run_fill(order_id, quotes)
+    assert rejected is not None
+    assert rejected["status"] == "REJECTED"
+    assert rejected["reject_reason"] == "INSUFFICIENT_FUNDS"
+    assert (await count_rows())["trades"] == trades_before
