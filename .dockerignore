@@ -7,8 +7,10 @@
 **/.venv
 **/__pycache__
 backups
+deploy/terraform
 frontend/dist
 frontend/test-results
 frontend/playwright-report
 *.docx
 *.pdf
+*.pem
