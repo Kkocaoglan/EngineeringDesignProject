@@ -37,9 +37,9 @@ const FAQ_ITEMS: FaqItem[] = [
   },
   {
     qTr: "Başlamak için kimlik doğrulama veya borsa API anahtarı gerekiyor mu?",
-    aTr: "Hayır. Yalnızca bir e-posta adresi ve en az 8 karakterli bir parola ile saniyeler içinde başlayabilirsiniz; kimlik doğrulama (KYC), kart bilgisi veya harici borsa hesabı gerekmez.",
+    aTr: "Hayır. Yalnızca bir e-posta adresi ve en az 8 karakterli (en az 1 harf ve 1 rakam içeren) bir parola ile saniyeler içinde başlayabilirsiniz; kimlik doğrulama (KYC), kart bilgisi veya harici borsa hesabı gerekmez.",
     qEn: "Do I need KYC verification or an exchange API key to start?",
-    aEn: "No. You can sign up in seconds with just an email address and an 8+ character password — no KYC verification, payment card, or external exchange API key is required.",
+    aEn: "No. You can sign up in seconds with just an email address and an 8+ character password (including at least 1 letter and 1 number) — no KYC verification, payment card, or external exchange API key is required.",
   },
 ];
 
@@ -62,6 +62,7 @@ export default function Landing() {
   }
 
   return (
+    <>
     <section className="landing-page">
       <div className="landing-floating-coins" aria-hidden="true">
         <svg className="landing-orbit-svg" viewBox="0 0 1440 720" preserveAspectRatio="none">
@@ -259,8 +260,10 @@ export default function Landing() {
           </div>
         </div>
       </div>
+    </section>
 
-      <div className="landing-faq" aria-labelledby="landing-faq-heading">
+    <section className="landing-faq-section" aria-labelledby="landing-faq-heading">
+      <div className="landing-faq">
         <h2 id="landing-faq-heading" className="landing-faq-title">
           {en ? "Frequently Asked Questions" : "Sıkça Sorulan Sorular"}
         </h2>
@@ -301,5 +304,6 @@ export default function Landing() {
         </div>
       </div>
     </section>
+    </>
   );
 }
