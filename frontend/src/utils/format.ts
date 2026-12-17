@@ -115,6 +115,47 @@ export function calcReservedCash(
 }
 
 /**
+ * Fiyat alarmının mevcut canlı fiyata göre anında tetiklenip tetiklenmeyeceğini kontrol eder (#186):
+ * ABOVE için hedef <= güncel fiyat, BELOW için hedef >= güncel fiyat ise true döner.
+ */
+export function isImmediateAlertTrigger(
+  direction: "ABOVE" | "BELOW",
+  rawTargetPrice: string,
+  currentBid: string | null
+): boolean {
+  if (!currentBid) return false;
+  const check = validatePriceInput(rawTargetPrice);
+  if (!check.valid) return false;
+  try {
+    const bid = new Decimal(currentBid);
+    if (!bid.isFinite() || bid.lte(0)) return false;
+    return direction === "ABOVE" ? check.value.lte(bid) : check.value.gte(bid);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pozisyon yüzdelik K/Z (% ROI) hesabını decimal.js ile kesin yapar (#186):
+ * `(unrealizedPnl / (avgCost * quantity)) * 100`.
+ */
+export function calcPositionRoiPct(
+  avgCost: string,
+  quantity: string,
+  unrealizedPnl: string
+): Decimal | null {
+  try {
+    const costBasis = new Decimal(avgCost).mul(new Decimal(quantity));
+    if (!costBasis.isFinite() || costBasis.lte(0)) return null;
+    const pnl = new Decimal(unrealizedPnl);
+    if (!pnl.isFinite()) return null;
+    return pnl.div(costBasis).mul(100);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Ondalık ayırıcı olarak girilen virgülü noktaya çevirir ve baştaki/sondaki boşlukları kırpar (#178).
  */
 export function normalizeDecimalInput(raw: string): string {

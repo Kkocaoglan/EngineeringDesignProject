@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   calcAvailableSellQty,
+  calcPositionRoiPct,
   calcReservedCash,
   calcTradeTotal,
   formatMoney,
   formatPrice,
   formatQty,
   isDustPosition,
+  isImmediateAlertTrigger,
   normalizeDecimalInput,
   signClass,
   validatePositiveDecimalInput,
@@ -149,5 +151,21 @@ describe("calcReservedCash ve validateTransferAmount (#127)", () => {
     expect(validatePositiveDecimalInput("0,0,1", "QUANTITY")).toContain("pozitif sayı");
     expect(validatePositiveDecimalInput("0", "QUANTITY")).toContain("sıfırdan büyük");
     expect(validatePositiveDecimalInput("0", "QUOTE_AMOUNT", true)).toContain("greater than zero");
+  });
+
+  it("alarm anında tetiklenme uyarısı ve pozisyon % ROI hesabı decimal.js ile doğru çalışır (#186)", () => {
+    expect(isImmediateAlertTrigger("ABOVE", "100000", "100000")).toBe(true);
+    expect(isImmediateAlertTrigger("ABOVE", "99000,5", "100000")).toBe(true);
+    expect(isImmediateAlertTrigger("ABOVE", "100001", "100000")).toBe(false);
+    expect(isImmediateAlertTrigger("BELOW", "100000", "100000")).toBe(true);
+    expect(isImmediateAlertTrigger("BELOW", "100500", "100000")).toBe(true);
+    expect(isImmediateAlertTrigger("BELOW", "99999.99", "100000")).toBe(false);
+    expect(isImmediateAlertTrigger("ABOVE", "", "100000")).toBe(false);
+    expect(isImmediateAlertTrigger("ABOVE", "99000", null)).toBe(false);
+
+    expect(calcPositionRoiPct("100", "2", "25")?.toFixed(2)).toBe("12.50");
+    expect(calcPositionRoiPct("100", "2", "-10")?.toFixed(2)).toBe("-5.00");
+    expect(calcPositionRoiPct("0", "2", "10")).toBeNull();
+    expect(calcPositionRoiPct("100", "0", "10")).toBeNull();
   });
 });

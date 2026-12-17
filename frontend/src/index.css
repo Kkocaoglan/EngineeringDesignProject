@@ -2048,3 +2048,133 @@ select {
 .toast-close-btn:hover {
   color: var(--text-bright);
 }
+
+/* ---------- Issue #186: Alarm canlı fiyat, Portföy aralık/kısayol ve Emir Geçmişi ---------- */
+.section-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.section-header-row h2 {
+  margin: 0;
+}
+
+.btn-sm {
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
+.alert-live-price-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: var(--bg-card-alt);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.alert-live-price-bar strong {
+  color: var(--accent-amber-bright);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.chart-header-row h3 {
+  margin: 0;
+}
+
+.chart-range-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-card-alt);
+  border: 1px solid var(--border-subtle);
+}
+
+.chart-range-btn {
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.chart-range-btn:hover {
+  color: var(--text-bright);
+}
+
+.chart-range-btn.active {
+  background: rgba(240, 135, 38, 0.16);
+  border-color: var(--border-ember);
+  color: var(--accent-amber-bright);
+}
+
+.portfolio-quick-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border-ember);
+  background: rgba(240, 135, 38, 0.12);
+  color: var(--accent-amber-bright);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.portfolio-quick-action-btn:hover {
+  background: rgba(240, 135, 38, 0.24);
+  color: var(--text-bright);
+}
+
+.order-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.order-status-badge.is-cancelled {
+  background: rgba(152, 147, 144, 0.16);
+  color: var(--text-secondary);
+}
+
+.order-status-badge.is-rejected {
+  background: rgba(217, 59, 22, 0.18);
+  color: #ff8a6b;
+}
+
+.order-reject-reason {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
