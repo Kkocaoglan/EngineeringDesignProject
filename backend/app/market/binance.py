@@ -27,8 +27,8 @@ from app.orders.quotes import Quote
 logger = logging.getLogger(__name__)
 
 OPEN_TIMEOUT = 10.0
-PING_INTERVAL = 5.0
-PING_TIMEOUT = 5.0
+PING_INTERVAL = 20.0
+PING_TIMEOUT = 20.0
 
 
 def stream_url(base_url: str, symbols: Sequence[str]) -> str:
